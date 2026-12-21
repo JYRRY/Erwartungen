@@ -1,0 +1,6 @@
+# يحتوي على مفتاح النشر الخاص بالبوت – لا يُرفع أبداً
+.tgcloud/
+node_modules/
+.env
+.env.*
+.DS_Store

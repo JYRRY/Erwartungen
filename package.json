@@ -1,0 +1,14 @@
+{
+  "name": "jyry-erwartungen-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --no-warnings --import ./tests/register.js --test tests/*.test.js",
+    "deploy": "tgcloud push",
+    "migrate": "tgcloud migrate",
+    "status": "tgcloud status"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  }
+}

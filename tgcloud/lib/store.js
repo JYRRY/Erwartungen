@@ -1,0 +1,218 @@
+// كل التعامل مع قاعدة البيانات. لا توجد transactions في المنصة، لذلك كل عملية مكتوبة بحيث
+// يمكن تكرارها بأمان، والخطوة الأخيرة (تغيير حالة الطلب) هي التي تحسم مرة واحدة فقط.
+import { db } from 'sdk';
+import { sql } from 'sdk/db';
+
+const rows = async (q) => (await db.run(q)).rows;
+const first = async (q) => (await rows(q))[0] ?? null;
+const count = async (q) => (await db.get(q)).n;
+
+// ───────────── الطلاب ─────────────
+
+export const touchStudent = (from) => first(sql`
+  INSERT INTO students (tg_id, username, first_name, updated_at)
+  VALUES (${from.id}, ${from.username ?? null}, ${from.first_name}, unixepoch())
+  ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, first_name = excluded.first_name,
+    updated_at = excluded.updated_at
+  RETURNING *`);
+export const getStudent = (id) => db.get(sql`SELECT * FROM students WHERE tg_id = ${id}`);
+export const setState = (id, state) => db.run(sql`UPDATE students SET state = ${state} WHERE tg_id = ${id}`);
+export const setEmail = (id, email) =>
+  db.run(sql`UPDATE students SET email = ${email}, state = '' WHERE tg_id = ${id}`);
+
+// ───────────── الفروع ─────────────
+
+/** "أربيل" و"اربيل" و"أربيـل" فرع واحد. */
+const norm = (s) => s.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه')
+  .replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+export const branchKey = (country, city) => `${norm(country)}|${norm(city)}`;
+
+export const branches = () =>
+  db.all(sql`SELECT id, key, country, city FROM branches WHERE active = 1 ORDER BY country, city`);
+export const getBranch = (id) => db.get(sql`SELECT id, key, country, city FROM branches WHERE id = ${id}`);
+export const addBranch = (country, city) => first(sql`
+  INSERT INTO branches (key, country, city) VALUES (${branchKey(country, city)}, ${country}, ${city})
+  ON CONFLICT (key) DO UPDATE SET active = 1 RETURNING id, country, city`);
+export const hideBranch = (id) =>
+  first(sql`UPDATE branches SET active = 0 WHERE id = ${id} AND active = 1 RETURNING id, country, city`);
+
+// ───────────── طلب قيد التعبئة (مسودة) ─────────────
+
+export const getDraft = (studentId) => db.get(sql`
+  SELECT r.* FROM students s JOIN requests r ON r.id = s.draft_id
+  WHERE s.tg_id = ${studentId} AND r.status = 'draft'`);
+export async function discardDraft(studentId) {
+  await db.run(sql`DELETE FROM proofs WHERE request_id IN
+    (SELECT id FROM requests WHERE student_id = ${studentId} AND status = 'draft')`);
+  await db.run(sql`DELETE FROM requests WHERE student_id = ${studentId} AND status = 'draft'`);
+  await db.run(sql`UPDATE students SET draft_id = NULL, state = '' WHERE tg_id = ${studentId}`);
+}
+export async function createDraft(studentId, kind, exam = null) {
+  await discardDraft(studentId);
+  const r = await first(sql`INSERT INTO requests (student_id, kind, exam_id, country, city)
+    VALUES (${studentId}, ${kind}, ${exam?.id ?? null}, ${exam?.country ?? null}, ${exam?.city ?? null}) RETURNING *`);
+  await db.run(sql`UPDATE students SET draft_id = ${r.id} WHERE tg_id = ${studentId}`);
+  return r;
+}
+export const setDraftBranch = (id, country, city) => db.run(sql`
+  UPDATE requests SET country = ${country}, city = ${city} WHERE id = ${id} AND status = 'draft'`);
+export const setDraftDate = (id, date) =>
+  db.run(sql`UPDATE requests SET exam_date = ${date} WHERE id = ${id} AND status = 'draft'`);
+
+/** هل سجّل الطالب نفس الموعد من قبل؟ */
+export async function alreadyRegistered(studentId, country, city, date) {
+  const mine = await db.all(sql`
+    SELECT COALESCE(b.country, r.country) AS country, COALESCE(b.city, r.city) AS city
+    FROM requests r LEFT JOIN exams e ON e.id = r.exam_id LEFT JOIN branches b ON b.id = e.branch_id
+    WHERE r.student_id = ${studentId} AND r.kind = 'new' AND (
+      (r.status = 'pending' AND r.exam_date = ${date}) OR
+      (r.status = 'approved' AND e.exam_date = ${date} AND e.status IN ('active', 'done')))`);
+  const key = branchKey(country, city);
+  return mine.some((m) => branchKey(m.country, m.city) === key);
+}
+export const pendingOf = (studentId) =>
+  count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending' AND student_id = ${studentId}`);
+export const pendingCount = () => count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending'`);
+
+/** مسودة ← قيد المراجعة. يعيد null إذا ضُغط الزر مرتين. */
+export async function submitDraft(studentId, draftId) {
+  const r = await first(sql`UPDATE requests SET status = 'pending', submitted_at = unixepoch()
+    WHERE id = ${draftId} AND student_id = ${studentId} AND status = 'draft' RETURNING *`);
+  if (r) await db.run(sql`UPDATE students SET draft_id = NULL, state = '' WHERE tg_id = ${studentId}`);
+  return r;
+}
+
+// ───────────── الأدلة ─────────────
+
+export const addProof = (p) => db.run(sql`INSERT INTO proofs (request_id, kind, file_id, file_name, sha256)
+  VALUES (${p.requestId}, ${p.kind}, ${p.fileId}, ${p.fileName}, ${p.sha256})`);
+export const proofsOf = (requestId) => db.all(sql`SELECT * FROM proofs WHERE request_id = ${requestId} ORDER BY id`);
+/** أرقام طلبات من طلاب آخرين تحتوي على نفس الملف بالضبط. */
+export const duplicateProofs = async (r) => (await db.all(sql`
+  SELECT DISTINCT q.id FROM proofs mine JOIN proofs other ON other.sha256 = mine.sha256
+  JOIN requests q ON q.id = other.request_id
+  WHERE mine.request_id = ${r.id} AND q.student_id <> ${r.student_id} AND q.status <> 'draft' ORDER BY q.id`))
+  .map((x) => x.id);
+
+// ───────────── الطلبات ─────────────
+
+export const getRequest = (id) => db.get(sql`SELECT * FROM requests WHERE id = ${id}`);
+export const pendingRequests = (limit) =>
+  db.all(sql`SELECT * FROM requests WHERE status = 'pending' ORDER BY submitted_at, id LIMIT ${limit}`);
+export const rejectRequest = (id, reason) => first(sql`
+  UPDATE requests SET status = 'rejected', reject_reason = ${reason}, decided_at = unixepoch()
+  WHERE id = ${id} AND status = 'pending' RETURNING *`);
+
+/** تأكيد الأدمن. يعيد { request, oldExamId } أو null إذا عولج الطلب من قبل. */
+export async function approveRequest(id) {
+  const r = await getRequest(id);
+  if (r?.status !== 'pending') return null;
+  const oldExamId = r.exam_id;
+  let examId = r.exam_id;
+  if (r.kind === 'new') {
+    const b = await addBranch(r.country, r.city);
+    examId = await upsertExam(b.id, r.exam_date);
+  } else if (r.kind === 'postpone') examId = await moveExam(r.exam_id, r.exam_date, id);
+  else await cancelExam(r.exam_id);
+  const request = await first(sql`UPDATE requests SET status = 'approved', exam_id = ${examId}, decided_at = unixepoch()
+    WHERE id = ${id} AND status = 'pending' RETURNING *`);
+  return request && { request, oldExamId };
+}
+
+export const studentRequests = (studentId) => db.all(sql`
+  SELECT r.*, e.status AS exam_status, COALESCE(e.exam_date, r.exam_date) AS real_date
+  FROM requests r LEFT JOIN exams e ON e.id = r.exam_id
+  WHERE r.student_id = ${studentId} AND r.kind = 'new' AND r.status <> 'draft' ORDER BY r.id DESC LIMIT 15`);
+
+// ───────────── المواعيد ─────────────
+
+export const getExam = (id) => db.get(sql`
+  SELECT e.id, e.exam_date, e.status, b.country, b.city
+  FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
+
+/** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
+export const changeableExams = (studentId, since) => db.all(sql`
+  SELECT DISTINCT e.id, e.exam_date, e.status, b.country, b.city
+  FROM requests r JOIN exams e ON e.id = r.exam_id JOIN branches b ON b.id = e.branch_id
+  WHERE r.student_id = ${studentId} AND r.kind = 'new' AND r.status = 'approved'
+    AND e.status = 'active' AND e.exam_date >= ${since} ORDER BY e.exam_date, e.id`);
+
+export const queue = (limit = 2000) => db.all(sql`
+  SELECT e.id, e.exam_date, e.status, b.country, b.city,
+    (SELECT count(DISTINCT r.student_id) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
+  FROM exams e JOIN branches b ON b.id = e.branch_id
+  WHERE e.status = 'active' ORDER BY e.exam_date, e.id LIMIT ${limit}`);
+
+export const examStudents = (examId) => db.all(sql`
+  SELECT DISTINCT s.tg_id, s.username, s.first_name FROM requests r JOIN students s ON s.tg_id = r.student_id
+  WHERE r.exam_id = ${examId} AND r.kind = 'new' AND r.status = 'approved' ORDER BY s.tg_id`);
+
+export async function setExamDone(id, done) {
+  const r = await db.run(done
+    ? sql`UPDATE exams SET status = 'done', done_at = unixepoch() WHERE id = ${id} AND status = 'active'`
+    : sql`UPDATE exams SET status = 'active', done_at = NULL WHERE id = ${id} AND status = 'done'`);
+  return r.rowsAffected > 0;
+}
+
+export async function addExam(country, city, date) {
+  return upsertExam((await addBranch(country, city)).id, date);
+}
+
+/** موعد انتهى (done) لا يعود إلى القائمة إذا سجّله طالب متأخر. */
+async function upsertExam(branchId, date) {
+  const e = await first(sql`INSERT INTO exams (branch_id, exam_date) VALUES (${branchId}, ${date})
+    ON CONFLICT (branch_id, exam_date) DO UPDATE
+      SET status = CASE WHEN exams.status = 'done' THEN 'done' ELSE 'active' END RETURNING id`);
+  return e.id;
+}
+
+/** ينقل الموعد وكل طلابه إلى التاريخ الجديد، ويعيد رقم الموعد الجديد. */
+export async function moveExam(examId, date, requestId = 0) {
+  const { branch_id } = await db.get(sql`SELECT branch_id FROM exams WHERE id = ${examId}`);
+  const target = await upsertExam(branch_id, date);
+  if (target === examId) return target;
+  await db.run(sql`UPDATE requests SET exam_id = ${target}, moved_from = ${examId}, followup_at = NULL
+    WHERE exam_id = ${examId} AND kind = 'new' AND status = 'approved'`);
+  // طلبات التغيير الأخرى على نفس الموعد يجب أن تتبع الموعد الجديد
+  await db.run(sql`UPDATE requests SET exam_id = ${target}
+    WHERE exam_id = ${examId} AND kind <> 'new' AND status IN ('draft', 'pending') AND id <> ${requestId}`);
+  await db.run(sql`UPDATE exams SET status = 'postponed' WHERE id = ${examId}`);
+  return target;
+}
+export const cancelExam = (examId) => db.run(sql`UPDATE exams SET status = 'cancelled' WHERE id = ${examId}`);
+
+// ───────────── الإشعارات ─────────────
+
+/** الطلاب المتأثرون بتأجيل أو إلغاء، على دفعات مرتبة حسب الرقم. */
+export const affectedStudents = async ({ examId, oldExamId, except, cursor = 0, limit }) => (await db.all(sql`
+  SELECT DISTINCT student_id FROM requests
+  WHERE exam_id = ${examId} AND kind = 'new' AND status = 'approved'
+    AND (${oldExamId ?? null} IS NULL OR moved_from = ${oldExamId ?? null})
+    AND student_id <> ${except ?? 0} AND student_id > ${cursor}
+  ORDER BY student_id LIMIT ${limit}`)).map((r) => r.student_id);
+
+export const dueFollowups = (today, since, limit) => db.all(sql`
+  SELECT r.id, r.student_id, b.country, b.city, e.exam_date
+  FROM requests r JOIN exams e ON e.id = r.exam_id JOIN branches b ON b.id = e.branch_id
+  WHERE r.kind = 'new' AND r.status = 'approved' AND r.followup_at IS NULL
+    AND e.status IN ('active', 'done') AND e.exam_date < ${today} AND e.exam_date >= ${since}
+  ORDER BY r.id LIMIT ${limit}`);
+export const claimFollowup = async (id) => (await db.run(sql`
+  UPDATE requests SET followup_at = unixepoch() WHERE id = ${id} AND followup_at IS NULL`)).rowsAffected > 0;
+export const releaseFollowup = (id) => db.run(sql`UPDATE requests SET followup_at = NULL WHERE id = ${id}`);
+
+// ───────────── التصدير ─────────────
+
+export const exportRequests = () => db.all(sql`
+  SELECT r.*, s.first_name, s.username, s.email, COALESCE(b.country, r.country) AS real_country,
+    COALESCE(b.city, r.city) AS real_city, e.exam_date AS current_exam_date, e.status AS exam_status,
+    (SELECT count(*) FROM proofs p WHERE p.request_id = r.id) AS proofs
+  FROM requests r JOIN students s ON s.tg_id = r.student_id
+  LEFT JOIN exams e ON e.id = r.exam_id LEFT JOIN branches b ON b.id = e.branch_id
+  WHERE r.status <> 'draft' ORDER BY r.id`);
+export const exportExams = () => db.all(sql`
+  SELECT e.*, b.country, b.city,
+    (SELECT count(DISTINCT r.student_id) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
+  FROM exams e JOIN branches b ON b.id = e.branch_id ORDER BY e.exam_date, e.id`);

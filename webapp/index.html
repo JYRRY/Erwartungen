@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>تاريخ الامتحان</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --text: var(--tg-theme-text-color, #14181f);
+    --hint: var(--tg-theme-hint-color, #6b7480);
+    --field: var(--tg-theme-secondary-bg-color, #f1f3f6);
+    --accent: var(--tg-theme-button-color, #1f6feb);
+    --on-accent: var(--tg-theme-button-text-color, #ffffff);
+    --bad: var(--tg-theme-destructive-text-color, #c62828);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; padding: 24px 16px; }
+  form { max-width: 360px; margin: 0 auto; display: grid; gap: 12px; }
+  h1 { font-size: 20px; }
+  p { color: var(--hint); font-size: 15px; }
+  input {
+    direction: ltr; width: 100%; padding: 14px 8px; text-align: center; color: var(--text); background: var(--field);
+    font: 600 32px/1.2 ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace; font-variant-numeric: tabular-nums;
+    border: 2px solid transparent; border-radius: 12px; outline: none; -webkit-appearance: none; appearance: none;
+  }
+  input:focus { border-color: var(--accent); }
+  input::placeholder { color: var(--hint); opacity: .45; }
+  #info { min-height: 24px; text-align: center; color: var(--text); font-weight: 600; }
+  #info.bad { color: var(--bad); font-weight: 400; }
+  button {
+    width: 100%; padding: 14px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent);
+    font-family: inherit; font-size: 17px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .4; cursor: default; }
+  button:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<form id="form" novalidate>
+  <h1><label for="date">تاريخ امتحان الكتابة</label></h1>
+  <p>اكتب الأرقام فقط: اليوم ثم الشهر ثم السنة. النقاط تُكتب تلقائياً.</p>
+  <input id="date" type="text" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="05.09.2026" aria-describedby="info">
+  <div id="info" role="status"></div>
+  <button id="ok" disabled>تأكيد التاريخ</button>
+</form>
+<script>
+  const app = window.Telegram?.WebApp;
+  const input = document.getElementById('date');
+  const info = document.getElementById('info');
+  const ok = document.getElementById('ok');
+  app?.ready();
+  app?.expand();
+
+  const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+  // لوحة المفاتيح العربية قد ترسل ٠٥ بدل 05
+  const digitsOf = (s) => s
+    .replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x0660)
+    .replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x06f0)
+    .replace(/\D/g, '').slice(0, 8);
+
+  function format(d, deleting) {
+    let out = d.slice(0, 2);
+    if (d.length > 2 || (d.length === 2 && !deleting)) out += '.';
+    out += d.slice(2, 4);
+    if (d.length > 4 || (d.length === 4 && !deleting)) out += '.';
+    return out + d.slice(4);
+  }
+
+  function check(d) {
+    const day = +d.slice(0, 2), month = +d.slice(2, 4), year = +d.slice(4);
+    if (d.length >= 2 && (day < 1 || day > 31)) return { error: 'اليوم يجب أن يكون بين 01 و 31' };
+    if (d.length >= 4 && (month < 1 || month > 12)) return { error: 'الشهر يجب أن يكون بين 01 و 12' };
+    if (d.length < 8) return {};
+    const date = new Date(year, month - 1, day);
+    if (date.getMonth() !== month - 1 || date.getFullYear() !== year) return { error: 'هذا اليوم غير موجود في هذا الشهر' };
+    if (date < new Date().setHours(0, 0, 0, 0)) return { error: 'هذا التاريخ مضى. أدخل تاريخ امتحان قادم' };
+    if (date - Date.now() > 548 * 864e5) return { error: 'هذا التاريخ بعيد جداً. تأكد من السنة' };
+    return { text: `${DAYS[date.getDay()]}، ${day} ${MONTHS[month - 1]} ${year}` };
+  }
+
+  input.addEventListener('input', (e) => {
+    const deleting = (e.inputType || '').startsWith('delete');
+    const caret = digitsOf(input.value.slice(0, input.selectionStart)).length;
+    const atEnd = input.selectionStart === input.value.length;
+    const digits = digitsOf(input.value);
+    input.value = format(digits, deleting);
+    if (!atEnd) {                                   // تعديل رقم في الوسط: لا نقفز بالمؤشر إلى النهاية
+      const pos = format(digits.slice(0, caret), true).length;
+      input.setSelectionRange(pos, pos);
+    }
+    const result = check(digits);
+    info.textContent = result.error || result.text || '';
+    info.className = result.error ? 'bad' : '';
+    ok.disabled = !result.text;
+  });
+
+  document.getElementById('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!ok.disabled) app.sendData(input.value);
+  });
+  input.focus();
+</script>
+</body>
+</html>

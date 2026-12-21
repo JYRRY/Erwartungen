@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeEach, mock, test } from 'node:test';
+import { calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
+import onMessage from '../tgcloud/handlers/message.js';
+import onCallback from '../tgcloud/handlers/callback_query.js';
+import daily from '../tgcloud/tasks/daily.js';
+import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
+import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
+import { parseBranch } from '../tgcloud/lib/tg.js';
+
+const OWNER = 1;
+let updateId = 0;
+const people = new Map();
+const from = (id) => ({ id, first_name: `Student${id}`, ...(people.get(id) ?? { username: `user${id}` }) });
+const say = (id, m, uid = ++updateId) => {
+  const message = { from: from(id), chat: { id, type: 'private' }, ...(typeof m === 'string' ? { text: m } : m) };
+  return onMessage(message, { update: { update_id: uid, message } });
+};
+const press = (id, data) => {
+  const q = { id: 'cb', from: from(id), data, message: { message_id: 7, chat: { id, type: 'private' } } };
+  return onCallback(q, { update: { update_id: ++updateId, callback_query: q } });
+};
+const pdf = (id, content = `file-${id}`, name = 'Buchungsbestätigung.pdf') => {
+  const file_id = `F${content}`;
+  world.files[file_id] = utf8(`%PDF-1.7 ${content}`);
+  return say(id, { document: { file_id, file_name: name, mime_type: 'application/pdf', file_size: 1000 } });
+};
+const sentTo = (id) => calls.filter((c) => c.chat_id === id && c.text).map((c) => c.text);
+const last = (id) => sentTo(id).at(-1) ?? '';
+const buttons = (id) => calls.filter((c) => c.chat_id === id && c.reply_markup?.inline_keyboard).at(-1)
+  .reply_markup.inline_keyboard.flat();
+const exam = (id) => db.get(sql`SELECT * FROM exams WHERE id = ${id}`);
+const inDays = (n) => fmt(addDays(today(), n));
+const join2 = (id) => { world.channel.set(id, 'member'); world.group.set(id, 'member'); };
+
+/** يسجل طالباً كاملاً ويقدم طلب موعد */
+async function register(id, { date = inDays(30), place = 'العراق - أربيل', file } = {}) {
+  join2(id);
+  await say(id, '/start');
+  await say(id, `user${id}@gmail.com`);
+  if ((await db.all(sql`SELECT 1 FROM branches WHERE active = 1`)).length) await press(id, 'bx');
+  await say(id, place);
+  await say(id, date);
+  await pdf(id, file);
+  await press(id, 'submit');
+}
+
+beforeEach(async () => {
+  await reset();
+  people.clear();
+  world.channel.set(OWNER, 'creator');
+  world.group.set(OWNER, 'creator');
+  await say(OWNER, '/admin');
+  calls.length = 0;
+});
+
+test('رحلة الطالب كاملة حتى التأكيد', async () => {
+  await say(5, '/start');
+  assert.match(last(5), /اشترك في القناتين/);
+  assert.deepEqual(buttons(5).map((b) => b.url ?? b.callback_data),
+    ['https://t.me/JYRYGROUP', 'https://t.me/+O7svcUYujCc0MWFk', 'sub']);
+
+  world.channel.set(5, 'member');
+  await press(5, 'sub');
+  assert.match(calls.at(-1).text, /لم تكتمل/);
+  assert.equal(calls.at(-1).show_alert, true);
+
+  world.group.set(5, 'member');
+  await press(5, 'sub');
+  assert.match(last(5), /Gmail فقط/);
+  for (const bad of ['a@yahoo.com', 'a@gmail.com.evil.com', 'gmail.com', 'a b@gmail.com', '@gmail.com']) {
+    await say(5, bad);
+    assert.match(last(5), /غير مقبول/, bad);
+  }
+  await say(5, 'Ahmad.B2@Gmail.com');
+  assert.ok(sentTo(5).some((t) => t.includes('ahmad.b2@gmail.com')));
+  assert.match(last(5), /اكتب <b>الدولة/);               // قائمة الفروع فارغة ← كتابة يدوية
+
+  await say(5, 'أربيل');
+  assert.match(last(5), /لم أفهم/);
+  await say(5, 'العراق - أربيل');
+  assert.match(last(5), /ما تاريخ امتحان الكتابة/);
+
+  for (const bad of ['5.9.2027', '05/09/2027', '2027-09-05', '31.02.2027', 'غداً']) {
+    await say(5, bad);
+    assert.match(last(5), /التاريخ غير مقبول/, bad);
+  }
+  await say(5, inDays(-1));
+  assert.match(last(5), /مضى/);
+  await say(5, inDays(2000));
+  assert.match(last(5), /بعيد جداً/);
+  await say(5, { web_app_data: { data: inDays(30) } });     // من صندوق التاريخ
+  assert.match(last(5), /Buchungsbestätigung\.pdf/);
+
+  await press(5, 'submit');
+  assert.match(last(5), /أرسل الدليل أولاً/);
+  await say(5, { photo: [{ file_id: 'x', file_size: 5 }] });
+  assert.match(last(5), /نحتاج ملف <b>PDF/);
+  world.files.fake = utf8('not a pdf');
+  await say(5, { document: { file_id: 'fake', file_name: 'x.pdf', file_size: 9 } });
+  assert.match(last(5), /ليس PDF سليماً/);
+  await say(5, { document: { file_id: 'big', file_name: 'x.pdf', file_size: 11 * 1024 * 1024 } });
+  assert.match(last(5), /أكبر من 10 MB/);
+  await pdf(5, 'A');
+  assert.match(last(5), /راجع طلبك/);
+  await pdf(5, 'A');
+  assert.match(last(5), /مرفق من قبل/);
+
+  await press(5, 'submit');
+  const texts = sentTo(5);
+  assert.match(texts.at(-2), /لا تحذف هذه المحادثة/);
+  assert.match(texts.at(-1), /تزويد الأدمن بتجربتك/);
+  await press(5, 'submit');                                 // ضغطة ثانية
+  assert.equal((await db.all(sql`SELECT 1 FROM requests`)).length, 1);
+
+  const card = sentTo(OWNER).find((t) => t.includes('#1'));
+  for (const part of ['@user5', 'ahmad.b2@gmail.com', 'العراق', 'أربيل', inDays(30), '🆕']) assert.ok(card.includes(part), part);
+  assert.ok(!card.includes('⚠️ اسم الملف'));
+  assert.ok(calls.some((c) => c.method === 'sendDocument' && c.chat_id === OWNER && c.document === 'FA'));
+  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data ?? b.url), ['ok:1', 'no:1', 'https://t.me/user5']);
+
+  await press(OWNER, 'ok:1');
+  assert.match(last(5), /تم تأكيد موعدك/);
+  assert.match(last(5), /t\.me\/JYRYGROUP/);
+  assert.equal((await exam(1)).status, 'active');
+  const before = sentTo(5).length;
+  await press(OWNER, 'ok:1');
+  assert.match(last(OWNER), /مؤكد من قبل/);
+  assert.equal(sentTo(5).length, before);
+
+  await say(5, '/warum');
+  assert.match(last(5), /Teil 2/);
+  await say(5, '/status');
+  assert.match(last(5), /✅ مؤكد/);
+});
+
+test('بدون يوزر: شرح ثم متابعة من نفس المكان', async () => {
+  people.set(6, {});
+  join2(6);
+  await say(6, '/start');
+  await say(6, 'x@gmail.com');
+  assert.match(last(6), /ليس لديك يوزر/);
+  await press(6, 'uguide');
+  assert.match(last(6), /طريقة عمل يوزر/);
+  await press(6, 'ucheck');
+  assert.match(calls.at(-1).text, /لم يظهر/);
+  people.set(6, { username: 'new_user' });
+  await press(6, 'ucheck');
+  assert.match(last(6), /الدولة/);
+  assert.equal((await db.get(sql`SELECT username FROM students WHERE tg_id = 6`)).username, 'new_user');
+});
+
+test('الرفض مع سبب، ثم طلب جديد', async () => {
+  await register(5);
+  await press(OWNER, 'no:1');
+  await press(OWNER, 'rj:1:2');
+  assert.match(last(5), /التاريخ لا يطابق الدليل/);
+  assert.equal((await db.all(sql`SELECT 1 FROM exams`)).length, 0);
+  await press(5, 'new');
+  assert.match(last(5), /الدولة/);
+});
+
+test('كشف نفس الملف عند طالبين والموعد المكرر', async () => {
+  await register(5, { file: 'SAME' });
+  calls.length = 0;
+  await register(6, { file: 'SAME' });
+  assert.ok(sentTo(OWNER).some((t) => t.includes('🚨') && t.includes('#1')));
+  await press(OWNER, 'ok:1');
+  await press(5, 'new');
+  await press(5, 'bx');
+  await say(5, 'العراق - اربيل');                            // نفس الفرع بإملاء مختلف
+  await say(5, inDays(30));
+  assert.match(last(5), /مسجل لديك من قبل/);
+});
+
+test('المعهد أجّل الموعد: ينتقل كل الطلاب ويصلهم إشعار', async () => {
+  for (const id of [5, 6, 7]) await register(id);
+  for (const r of [1, 2, 3]) await press(OWNER, `ok:${r}`);
+  assert.equal((await db.all(sql`SELECT 1 FROM exams`)).length, 1);
+
+  await say(5, '/change');
+  await press(5, 'ch:1');
+  await press(5, 'chp:1');
+  await say(5, inDays(30));
+  assert.match(last(5), /نفس التاريخ القديم/);
+  await say(5, inDays(45));
+  assert.match(last(5), /ملف PDF اختياري/);
+  world.files.shot = utf8('image');
+  await say(5, { photo: [{ file_id: 'small' }, { file_id: 'shot', file_size: 5 }] });   // صورة تكفي هنا
+  await press(5, 'submit');
+  assert.match(last(5), /سيتواصل معك الأدمن في أقرب وقت ممكن/);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('طلب تأجيل') && t.includes('2 من الطلاب الآخرين')));
+  assert.ok(calls.some((c) => c.method === 'sendPhoto' && c.photo === 'shot'));
+
+  // طالب آخر يبلغ عن نفس التأجيل قبل قرار الأدمن
+  await press(6, 'chp:1');
+  await say(6, inDays(45));
+  await pdf(6, 'mail');
+  await press(6, 'submit');
+
+  calls.length = 0;
+  await press(OWNER, 'ok:4');
+  await drainTasks();
+  assert.match(last(5), /تم تأكيد التأجيل/);
+  for (const id of [6, 7]) assert.match(last(id), /المعهد أجّل موعدك/);
+  assert.equal(sentTo(5).length, 1);
+  assert.equal((await exam(1)).status, 'postponed');
+  const moved = () => db.all(sql`SELECT exam_date FROM exams WHERE status = 'active'`);
+  assert.deepEqual(await moved(), [{ exam_date: addDays(today(), 45) }]);
+
+  calls.length = 0;
+  await press(OWNER, 'ok:5');                                // الطلب المكرر لا يغير شيئاً ولا يزعج أحداً
+  await drainTasks();
+  assert.equal(sentTo(7).length, 0);
+  assert.deepEqual(await moved(), [{ exam_date: addDays(today(), 45) }]);
+  await say(OWNER, '/next');
+  assert.ok(['@user5', '@user6', '@user7'].every((n) => last(OWNER).includes(n)));
+});
+
+test('المعهد ألغى الموعد', async () => {
+  for (const id of [5, 6]) { await register(id); await press(OWNER, `ok:${id - 4}`); }
+  await press(5, 'chc:1');
+  await pdf(5, 'cancel-mail');
+  await press(5, 'submit');
+  await press(OWNER, 'ok:3');
+  await drainTasks();
+  assert.match(last(5), /تم تأكيد الإلغاء/);
+  assert.match(last(6), /المعهد ألغى هذا الموعد/);
+  assert.equal((await exam(1)).status, 'cancelled');
+  await say(OWNER, '/next');
+  assert.match(last(OWNER), /لا توجد مواعيد أخرى/);
+});
+
+test('لا يمكن لطالب تغيير موعد غيره أو استخدام أوامر الأدمن', async () => {
+  await register(5);
+  join2(6);
+  await press(6, 'ok:1');
+  await say(6, '/admin');
+  await say(6, '/export');
+  await press(6, 'chc:1');
+  assert.equal((await db.get(sql`SELECT status FROM requests WHERE id = 1`)).status, 'pending');
+  assert.equal((await kv.get('admin')).id, OWNER);
+  assert.ok(!calls.some((c) => c.chat_id === 6 && c.method === 'sendDocument'));
+  await press(OWNER, 'ok:1');
+  await press(6, 'chc:1');
+  assert.match(last(6), /انتهت هذه الخطوة/);
+});
+
+test('/add و /done والتراجع: دائماً الموعد الأقرب', async () => {
+  await say(OWNER, `/add\n${inDays(20)} | الأردن | عمّان\n${inDays(10)} | العراق | أربيل\n٠٥.٠٩.٢٠٢٧، مصر، القاهرة\nسطر خطأ`);
+  assert.match(last(OWNER), /تم حفظ: <b>3<\/b>/);
+  assert.match(last(OWNER), /سطر خطأ/);
+  await say(OWNER, '/next');
+  assert.match(last(OWNER), /أربيل/);
+  await say(OWNER, '/done');
+  assert.match(last(OWNER), /انتهى:<\/b> العراق – أربيل[\s\S]*عمّان/);
+  await press(OWNER, 'undo:2');
+  assert.match(last(OWNER), /تراجع[\s\S]*أربيل/);
+  await say(OWNER, '/done 1');
+  assert.match(last(OWNER), /عمّان[\s\S]*القادم المستحق[\s\S]*أربيل/);
+  await say(OWNER, `/move 2 ${inDays(12)}`);
+  assert.match(last(OWNER), /تم التأجيل/);
+  await say(OWNER, '/queue');
+  assert.ok(last(OWNER).includes(inDays(12)) && !last(OWNER).includes(inDays(10)));
+  await say(OWNER, '/drop 4');
+  assert.match(last(OWNER), /أُلغي/);
+  await say(OWNER, '/drop 999');
+  assert.match(last(OWNER), /لا يوجد موعد نشط/);
+});
+
+test('قائمة الفروع: دولة ثم مدينة مع صفحات', async () => {
+  const many = Array.from({ length: 25 }, (_, i) => `دولة${String(i).padStart(2, '0')} | مدينة${i}`).join('\n');
+  await say(OWNER, `/addbranch\n${many}\nدولة00 | مدينة ثانية`);
+  await register(5).catch(() => {});
+  await press(5, 'new');
+  assert.equal(buttons(5).filter((b) => b.callback_data.startsWith('c:')).length, 20);
+  await press(5, 'cp:1');
+  assert.equal(buttons(5).filter((b) => b.callback_data.startsWith('c:')).length, 5);
+  await press(5, 'c:1:0');
+  const cities = buttons(5).filter((b) => b.callback_data.startsWith('b:'));
+  assert.equal(cities.length, 2);
+  await press(5, cities[0].callback_data);
+  assert.match(last(5), /ما تاريخ/);
+});
+
+test('التذكير اليومي مرة واحدة + طلب التجربة بعد الامتحان', async (t) => {
+  await register(5, { date: inDays(3) });
+  await press(OWNER, 'ok:1');
+  await register(6, { date: inDays(3) });                     // يبقى معلقاً
+  calls.length = 0;
+  const base = Date.now();
+  const at = (days, hourUtc) => {
+    const d = new Date(base + days * 864e5);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hourUtc);
+  };
+  mock.timers.enable({ apis: ['Date'], now: at(1, 5) });
+  t.after(() => mock.timers.reset());
+  await daily({}, {});
+  assert.equal(calls.length, 0);                             // مبكر جداً
+  mock.timers.setTime(at(1, 9));
+  await daily({}, {});
+  await daily({}, {});
+  await drainTasks();
+  assert.equal(sentTo(OWNER).length, 1);
+  assert.match(last(OWNER), /بانتظار تأكيدك: 1[\s\S]*أربيل/);
+  assert.equal(sentTo(5).length, 0);
+
+  calls.length = 0;
+  mock.timers.setTime(at(5, 9));
+  await daily({}, {});
+  await drainTasks();
+  assert.match(last(5), /أرسل تجربتك/);
+  assert.match(last(OWNER), /انتهى امتحانها/);
+  calls.length = 0;
+  mock.timers.setTime(at(6, 9));
+  await daily({}, {});
+  await drainTasks();
+  assert.equal(sentTo(5).length, 0);                         // مرة واحدة فقط
+});
+
+test('إشعار دفعات كبيرة بدون تكرار أو نسيان', async () => {
+  await say(OWNER, `/add\n${inDays(20)} | العراق | أربيل`);
+  for (let id = 100; id < 160; id++) {
+    await db.run(sql`INSERT INTO students (tg_id, first_name) VALUES (${id}, 'x')`);
+    await db.run(sql`INSERT INTO requests (student_id, kind, status, exam_id) VALUES (${id}, 'new', 'approved', 1)`);
+  }
+  world.blocked.add(110);
+  await say(OWNER, '/drop 1');
+  await drainTasks();
+  const got = calls.filter((c) => c.chat_id >= 100 && c.method === 'sendMessage').map((c) => c.chat_id);
+  assert.equal(got.length, 59);
+  assert.equal(new Set(got).size, 59);
+});
+
+test('البوت ليس مشرفاً: تنبيه الأدمن مرة واحدة والطالب لا يمر', async () => {
+  world.botIsAdmin = false;
+  await say(5, '/start');
+  await say(6, '/start');
+  assert.match(last(5), /عطل مؤقت/);
+  assert.equal(sentTo(OWNER).length, 1);
+});
+
+test('نفس التحديث لا يُنفذ مرتين، ورسائل المجموعة تُتجاهل', async () => {
+  await say(OWNER, `/add\n${inDays(5)} | أ أ | ب ب\n${inDays(6)} | أ أ | ب ب`);
+  await say(OWNER, '/done', 5000);
+  await say(OWNER, '/done', 5000);
+  assert.equal((await db.all(sql`SELECT 1 FROM exams WHERE status = 'done'`)).length, 1);
+  const n = calls.length;
+  await onMessage({ from: from(9), chat: { id: -200, type: 'supergroup' }, text: '/start' }, { update: { update_id: 1e6 } });
+  assert.equal(calls.length, n);
+});
+
+test('الأسماء الخبيثة لا تكسر HTML ولا Excel', async () => {
+  people.set(5, { username: 'user5', first_name: '=1+1 <b>&"' });
+  await register(5);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('=1+1 &lt;b&gt;&amp;')));
+  await say(OWNER, '/export');
+  const { document } = calls.find((c) => c.method === 'sendDocument' && c.document.bytes);
+  const file = join(mkdtempSync(join(tmpdir(), 'x-')), 'out.xlsx');
+  writeFileSync(file, document.bytes);
+  const py = 'import zipfile,sys,xml.dom.minidom as m\nz=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None\n' +
+    'for n in z.namelist(): m.parseString(z.read(n))\nprint(z.read("xl/worksheets/sheet1.xml").decode())';
+  const out = execFileSync('python3', ['-I', '-c', py, file], { encoding: 'utf8' });
+  assert.match(out, /=1\+1 &lt;b&gt;/);
+  assert.ok(!out.includes('<f>'));
+});
+
+test('الأدوات: SHA-256 والتاريخ والتوقيت والفروع', () => {
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 100_003]) {
+    const b = new Uint8Array(n).map((_, i) => (i * 31 + n) & 255);
+    assert.equal(sha256(b), createHash('sha256').update(b).digest('hex'), `length ${n}`);
+  }
+  assert.equal(parseDate('٠٥.٠٩.٢٠٢٦'), '2026-09-05');
+  assert.equal(parseDate('29.02.2027'), null);
+  for (let d = Date.UTC(2026, 0, 1); d < Date.UTC(2029, 0, 1); d += 5 * 3600e3) {
+    const want = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'medium' }).format(d);
+    assert.equal(berlin(d).slice(0, 19).replace('T', ' '), want);
+  }
+  assert.deepEqual(parseBranch('العراق - أربيل'), ['العراق', 'أربيل']);
+  assert.deepEqual(parseBranch('العراق-أربيل'), ['العراق', 'أربيل']);
+  assert.deepEqual(parseBranch('المانيا | Frankfurt am Main'), ['المانيا', 'Frankfurt am Main']);
+  assert.deepEqual(parseBranch('المغرب، الدار البيضاء'), ['المغرب', 'الدار البيضاء']);
+  assert.equal(parseBranch('العراق'), null);
+});

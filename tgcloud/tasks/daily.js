@@ -1,0 +1,29 @@
+// التذكير اليومي للأدمن الساعة 9 صباحاً بتوقيت ألمانيا (الجدولة في tgcloud.jsonc)
+import { kv, tasks } from 'sdk';
+import { REMIND_DAYS, REMIND_HOUR } from '../lib/config.js';
+import { addDays, hourNow, today } from '../lib/dates.js';
+import { pendingCount, queue } from '../lib/store.js';
+import { examText, notifyAdmin } from '../lib/tg.js';
+
+const MAX = 12;
+const list = (items) =>
+  items.slice(0, MAX).map((e) => examText(e) + (e.students ? ` · 👥${e.students}` : '')).join('\n\n') +
+  (items.length > MAX ? `\n\n… و${items.length - MAX} أخرى في /queue` : '');
+
+export default async function () {
+  const t = today();
+  if (hourNow() < REMIND_HOUR) return;
+  if (!await kv.add(`daily:${t}`, 1, { ttl: 172800 })) return;   // أُرسل اليوم
+  await tasks.enqueue('followup');
+
+  const exams = await queue();
+  const pending = await pendingCount();
+  const past = exams.filter((e) => e.exam_date < t);
+  const soon = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS));
+  const parts = [
+    pending && `📥 <b>طلبات بانتظار تأكيدك: ${pending}</b> – /pending`,
+    soon.length && `🔥 <b>توقعات مستحقة خلال ${REMIND_DAYS} أيام:</b>\n\n${list(soon)}`,
+    past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أرسل /done:</b>\n\n${list(past)}`,
+  ].filter(Boolean);
+  if (parts.length) await notifyAdmin(`☀️ <b>تذكيرك اليومي</b>\n\n${parts.join('\n\n━━━━━━━━━━━━━━\n\n')}`);
+}
