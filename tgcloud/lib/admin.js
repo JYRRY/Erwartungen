@@ -1,12 +1,12 @@
 // واجهة الأدمن: بطاقة الطلب مع الأدلة والتأكيد، وقائمة المواعيد المستحقة
 import { api, kv, tasks, InputFile } from 'sdk';
 import * as db from './store.js';
-import { CHANNEL, REMIND_DAYS, WEBAPP_URL } from './config.js';
+import { CHANNEL, REMIND_DAYS } from './config.js';
 import { addDays, fmt, fmtLong, fmtTime, parseDate, relative, today } from './dates.js';
 import { ADMIN_HELP, esc, REJECT_REASONS, T } from './texts.js';
 import {
   btn, channelButton, contactAdmin, discussionId, edit, examText, getAdmin, inline, link, parseBranch, removeButtons,
-  send, trySend,
+  send, trySend, webappUrl,
 } from './tg.js';
 import { buildXlsx } from './xlsx.js';
 
@@ -312,7 +312,7 @@ async function setup(u) {
   await step('مشرف في JYRY GROUP', () => mustBeAdmin(CHANNEL));
   await kv.delete('discussion_id');
   await step('مشرف في JYRY DISKUSSION', async () => mustBeAdmin(await discussionId()));
-  report.push(WEBAPP_URL ? '✅ صندوق التاريخ' : '⚠️ صندوق التاريخ غير مفعّل بعد (WEBAPP_URL فارغ)');
+  report.push(await webappUrl() ? '✅ صندوق التاريخ' : '⚠️ صندوق التاريخ غير مفعّل بعد');
   await send(u.id, `⚙️ <b>فحص الإعدادات</b>\n\n${report.join('\n')}\n\nلوحة التحكم: /admin`);
 }
 

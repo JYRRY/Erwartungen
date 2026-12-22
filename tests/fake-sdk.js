@@ -1,37 +1,8 @@
 // محاكي صغير لمنصة Telegram Serverless: SQLite حقيقية + Bot API وهمية تسجل كل ما يُرسل
 import { DatabaseSync } from 'node:sqlite';
+import { compile } from '../cloudflare/sqlite.js';
 
-// ── sql`...` ──
-class Sql { constructor(strings, values) { this.strings = strings; this.values = values; } }
-export const sql = (strings, ...values) => new Sql(strings, values);
-const compile = (q) => {
-  const params = [];
-  const text = q.strings.reduce((out, s, i) => {
-    if (i === 0) return s;
-    const v = q.values[i - 1];
-    if (v === undefined) throw new Error(`undefined parameter in: ${q.strings.join('?')}`);
-    params.push(typeof v === 'boolean' ? Number(v) : v);
-    return `${out}?${s}`;
-  }, '');
-  return { text, params };
-};
-
-// ── schema DSL ──
-class Column {
-  constructor(name, type) { this.name = name; this.ddl = `${name} ${type}`; }
-  primaryKey(o) { this.ddl += ` PRIMARY KEY${o?.autoIncrement ? ' AUTOINCREMENT' : ''}`; return this; }
-  notNull() { this.ddl += ' NOT NULL'; return this; }
-  unique() { this.ddl += ' UNIQUE'; return this; }
-  default(v) { this.ddl += ` DEFAULT ${v instanceof Sql ? v.strings.join('') : typeof v === 'string' ? `'${v}'` : v}`; return this; }
-}
-export const integer = (n) => new Column(n, 'INTEGER');
-export const text = (n) => new Column(n, 'TEXT');
-export const index = (name) => ({ on: (...c) => (t) => `CREATE INDEX ${name} ON ${t} (${c.map((x) => x.name)})` });
-export const unique = (name) => ({ on: (...c) => (t) => `CREATE UNIQUE INDEX ${name} ON ${t} (${c.map((x) => x.name)})` });
-export const table = (name, columns, extras) => ({
-  ddl: [`CREATE TABLE ${name} (${Object.values(columns).map((c) => c.ddl).join(', ')})`,
-    ...Object.values(extras?.(columns) ?? {}).map((f) => f(name))],
-});
+export * from '../cloudflare/sqlite.js';
 
 let sqlite;
 const query = (q) => {

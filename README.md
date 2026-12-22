@@ -4,7 +4,10 @@
 
 بوت تيليجرام لقناة [JYRY GROUP](https://t.me/JYRYGROUP) لتسجيل مواعيد امتحان الكتابة **Goethe B2 Schreiben** مع دليل، بدلاً من تعديل رسالة القناة يدوياً.
 
-يعمل كله داخل تيليجرام عبر [Telegram Serverless](https://core.telegram.org/bots/serverless): الكود وقاعدة البيانات وصندوق التاريخ والتذكير اليومي. لا يحتاج خادماً ولا Supabase.
+نفس الكود يعمل في مكانين:
+
+- **الآن:** [Cloudflare Workers](https://developers.cloudflare.com/workers/) المجاني، إلى أن تنتهي قائمة انتظار تيليجرام.
+- **لاحقاً:** [Telegram Serverless](https://core.telegram.org/bots/serverless)، داخل تيليجرام نفسه.
 
 ## رحلة الطالب
 
@@ -44,7 +47,22 @@
 
 كل يوم الساعة 9 صباحاً بتوقيت ألمانيا يصل الأدمن تذكير بالمواعيد خلال 7 أيام، والمواعيد التي انتهت، والطلبات المعلقة.
 
-## التشغيل لأول مرة
+## التشغيل على Cloudflare (الحل الحالي)
+
+بدون أي أوامر، من المتصفح فقط:
+
+1. أنشئ حساباً مجانياً على [Cloudflare](https://dash.cloudflare.com/sign-up).
+2. **Workers & Pages** ← **Create application** ← GitHub ← اختر الريبو `Erwartungen`.
+3. اسم المشروع يجب أن يكون بالضبط `jyry-erwartungen`، وأمر النشر `npx wrangler deploy`. ثم **Save and Deploy**.
+4. بعد النشر: **Settings** ← **Variables and Secrets** ← **Add**. النوع **Secret**، الاسم `BOT_TOKEN`، والقيمة توكن البوت من BotFather.
+5. افتح عنوان المشروع مع `/setup` في آخره، مثل `https://jyry-erwartungen.اسمك.workers.dev/setup`. تظهر رسالة «✅ البوت يعمل».
+6. من حساب **مالك قناة JYRY GROUP** أرسل للبوت `/admin`.
+
+بعد ذلك كل تعديل يُرفع إلى `main` يُنشر تلقائياً. قاعدة البيانات تُنشأ وحدها.
+
+> ⚠️ حذف المشروع من Cloudflare يحذف قاعدة البيانات معه.
+
+## التشغيل على Telegram Serverless (بعد انتهاء قائمة الانتظار)
 
 ### 1. إنشاء البوت
 في [@BotFather](https://t.me/BotFather) أرسل `/newbot`. الاسم: `JYRY ERWARTUNGEN`. اليوزر يجب أن ينتهي بـ `bot`.
@@ -97,6 +115,7 @@ npx tgcloud migrate
 | `tgcloud/tasks/` | التذكير اليومي والإشعارات الجماعية |
 | `tgcloud/schema.js` | الجداول (بعد أي تعديل: `push` ثم `migrate`) |
 | `webapp/index.html` | صندوق التاريخ |
-| `tests/` | اختبارات محلية: `npm test` (Node.js 22.15 أو أحدث) |
+| `cloudflare/` | طبقة الربط مع Cloudflare (بديل `sdk`)، وإعداداتها في `wrangler.jsonc` |
+| `tests/` | الاختبارات: `npm test` و `npm run test:cloudflare` (Node.js 22.19 أو أحدث) |
 
 </div>

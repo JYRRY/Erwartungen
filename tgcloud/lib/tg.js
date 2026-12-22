@@ -1,6 +1,6 @@
 // أدوات مشتركة فوق Bot API
 import { api, kv, BotApiError } from 'sdk';
-import { CHANNEL, CHANNEL_LINK, DISCUSSION_LINK } from './config.js';
+import { CHANNEL, CHANNEL_LINK, DISCUSSION_LINK, WEBAPP_URL } from './config.js';
 import { fmtLong, relative } from './dates.js';
 import { esc } from './texts.js';
 
@@ -59,6 +59,9 @@ export async function notifyAdmin(text, markup) {
   const admin = await getAdmin();
   return admin ? trySend(admin.id, text, markup) : false;
 }
+
+/** عنوان صندوق التاريخ، أو null. على Cloudflare تسجله صفحة /setup تلقائياً. */
+export const webappUrl = async () => WEBAPP_URL || kv.get('webapp_url');
 
 // ───────────── الاشتراك ─────────────
 /** رابط قناة المناقشة خاص، لذلك نأخذ رقمها من القناة الرئيسية المرتبطة بها. */

@@ -1,0 +1,19 @@
+{
+  // تشغيل مؤقت على Cloudflare إلى أن يفتح تيليجرام خدمة Serverless.
+  // نفس كود البوت في tgcloud/ بدون تغيير؛ مجلد cloudflare/ يوفر له بديل "sdk".
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "jyry-erwartungen",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "alias": { "sdk": "./cloudflare/sdk.js", "sdk/db": "./cloudflare/sdk.js" },
+  // صندوق التاريخ
+  "assets": { "directory": "./webapp" },
+  // قاعدة البيانات: SQLite داخل Durable Object واحد، تُنشأ تلقائياً عند أول نشر
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "BotObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotObject"] }],
+  // التذكير اليومي: نفس جدول tgcloud.jsonc
+  "triggers": { "crons": ["0 7-12 * * *"] },
+  "observability": { "enabled": true }
+}

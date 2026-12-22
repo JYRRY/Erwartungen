@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "test": "node --no-warnings --import ./tests/register.js --test tests/*.test.js",
+    "test:cloudflare": "node tests/cloudflare.js",
     "deploy": "tgcloud push",
     "migrate": "tgcloud migrate",
     "status": "tgcloud status"
   },
   "devDependencies": {
-    "@tgcloud/cli": "^0.3.0"
+    "@tgcloud/cli": "^0.3.0",
+    "wrangler": "^4.176.2"
   }
 }

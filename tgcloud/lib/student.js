@@ -1,13 +1,14 @@
 // واجهة الطالب: الاشتراك ← البريد ← اليوزر ← الفرع ← التاريخ ← الدليل ← الإرسال
 import { api, kv } from 'sdk';
 import * as db from './store.js';
-import { MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS, WEBAPP_URL } from './config.js';
+import { MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
 import { addDays, fmtLong, parseDate, today } from './dates.js';
 import { isPdf, sha256 } from './bytes.js';
 import { sendRequestCard } from './admin.js';
 import { esc, T } from './texts.js';
 import {
   btn, edit, examText, inline, missingChannels, notifyAdmin, parseBranch, REMOVE_KEYBOARD, removeButtons, send,
+  webappUrl,
 } from './tg.js';
 
 const PAGE = 20;
@@ -113,9 +114,10 @@ async function chooseBranch(u, country, city) {
 
 async function askDate(u, kind, prefix = '') {
   await db.setState(u.id, 'date');
-  await send(u.id, prefix + T.askDate(kind === 'new', !!WEBAPP_URL), {
+  const url = await webappUrl();
+  await send(u.id, prefix + T.askDate(kind === 'new', !!url), {
     keyboard: [
-      ...(WEBAPP_URL ? [[{ text: '📅 افتح صندوق التاريخ', web_app: { url: WEBAPP_URL } }]] : []),
+      ...(url ? [[{ text: '📅 افتح صندوق التاريخ', web_app: { url } }]] : []),
       [{ text: CANCEL }],
     ],
     resize_keyboard: true,

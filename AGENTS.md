@@ -14,7 +14,12 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   `UPDATE … WHERE status = …` decide (see `lib/store.js`).
 - The runtime has no npm packages, and `Intl`/`crypto`/`TextEncoder` are not documented as available:
   `lib/bytes.js` and `lib/dates.js` avoid them on purpose.
-- Run `npm test` before every push (local emulator of the SDK in `tests/fake-sdk.js`).
+- **Currently hosted on Cloudflare** (Telegram Serverless is waitlisted). `cloudflare/sdk.js` implements
+  the part of `sdk` this bot uses on one SQLite Durable Object; `wrangler.jsonc` aliases `sdk` to it.
+  Code in `tgcloud/` must keep working on both: if it needs another SDK feature, add it to the adapter.
+  Keep the cron in `wrangler.jsonc` equal to `tgcloud.jsonc`. New tables are created automatically on
+  Cloudflare, but a **new column on an existing table needs an explicit `ALTER TABLE`** there.
+- Every push to `main` deploys to Cloudflare. Run `npm test` and `npm run test:cloudflare` first.
 - Work directly on `main`; the owner does not want feature branches.
 
 ## What this project is
