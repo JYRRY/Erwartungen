@@ -111,7 +111,7 @@ npx tgcloud migrate
 
 | المسار | المحتوى |
 |---|---|
-| `tgcloud/lib/texts.js` و `texts.de.js` | **كل نصوص البوت بالعربية والألمانية. عدّل الرسائل من هنا** |
+| `tgcloud/lib/texts.js` و `texts-de.js` | **كل نصوص البوت بالعربية والألمانية. عدّل الرسائل من هنا** |
 | `tgcloud/lib/config.js` | الروابط والحدود وساعة التذكير |
 | `tgcloud/lib/student.js` | خطوات الطالب |
 | `tgcloud/lib/admin.js` | بطاقة الطلب ولوحة التحكم |

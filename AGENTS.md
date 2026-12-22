@@ -7,7 +7,7 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 
 ## This project: JYRY ERWARTUNGEN
 
-- Student screens exist in Arabic (`tgcloud/lib/texts.js`, default) and German (`lib/texts.de.js`); both
+- Student screens exist in Arabic (`tgcloud/lib/texts.js`, default) and German (`lib/texts-de.js`); both
   files need the same keys, and code reads them through `u.t` / `textsFor(student)`. Admin screens are
   Arabic only (`lib/admin.js`). The date box (`webapp/index.html`) takes `?lang=de`.
 - The repository is **public**: never commit tokens, student data or the admin's id. The admin is

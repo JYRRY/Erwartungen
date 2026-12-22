@@ -13,7 +13,7 @@ import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
 import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
 import { parseBranch, parseBranchNames } from '../tgcloud/lib/tg.js';
 import { ar } from '../tgcloud/lib/texts.js';
-import { de } from '../tgcloud/lib/texts.de.js';
+import { de } from '../tgcloud/lib/texts-de.js';
 
 const OWNER = 1;
 let updateId = 0;

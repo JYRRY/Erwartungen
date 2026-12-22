@@ -1,6 +1,6 @@
 // اختيار اللغة: العربية هي الافتراضية
 import { ar } from './texts.js';
-import { de } from './texts.de.js';
+import { de } from './texts-de.js';
 
 export const LANGS = { ar, de };
 export const langOf = (person) => (person?.lang === 'de' ? 'de' : 'ar');

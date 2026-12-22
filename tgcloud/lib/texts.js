@@ -1,4 +1,4 @@
-// النصوص العربية. النسخة الألمانية بنفس المفاتيح في texts.de.js، وأي مفتاح ناقص يكشفه npm test.
+// النصوص العربية. النسخة الألمانية بنفس المفاتيح في texts-de.js، وأي مفتاح ناقص يكشفه npm test.
 import { CHANNEL_LINK, MAX_FILE_MB, MAX_PROOFS } from './config.js';
 
 export const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -167,7 +167,7 @@ export const ar = {
   summaryPostpone: '🔄 تأجيل من المعهد',
   summaryNewDate: (d) => `➡️ الجديد: <b>${d}</b>`,
 
-  // الترتيب مهم: نفس الترتيب في texts.de.js
+  // الترتيب مهم: نفس الترتيب في texts-de.js
   rejectReasons: [
     'الدليل غير واضح أو غير مقروء',
     'الملف ليس صادراً من معهد Goethe',
