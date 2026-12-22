@@ -128,7 +128,7 @@ test('رحلة الطالب كاملة حتى التأكيد', async () => {
   assert.equal((await db.all(sql`SELECT 1 FROM requests`)).length, 1);
 
   const card = sentTo(OWNER).find((t) => t.includes('#1'));
-  for (const part of ['@user5', 'ahmad.b2@gmail.com', 'العراق', 'أربيل', inDays(30), '🆕']) assert.ok(card.includes(part), part);
+  for (const part of ['@user5', 'ahmad.b2@gmail.com', 'العراق', 'أربيل', inDays(30), '➕']) assert.ok(card.includes(part), part);
   assert.ok(!card.includes('⚠️ اسم الملف'));
   assert.ok(calls.some((c) => c.method === 'sendDocument' && c.chat_id === OWNER && c.document === 'FA'));
   assert.deepEqual(buttons(OWNER).map((b) => b.callback_data ?? b.url), ['ok:1', 'no:1', 'https://t.me/user5']);
@@ -429,7 +429,7 @@ test('الطالب الألماني لا يرى أي كلمة عربية في ك
   await press(8, 'submit');
   await say(8, '/status');
   const card = sentTo(OWNER).find((t) => t.includes('#1'));
-  assert.ok(card.includes('العراق') && card.includes('الألمانية') && !card.includes('🆕'), card);
+  assert.ok(card.includes('العراق') && card.includes('الألمانية') && !card.includes('➕'), card);
   await press(OWNER, 'rj:1:2');
   assert.match(last(8), /Das Datum stimmt nicht/);
   await say(8, '/status');

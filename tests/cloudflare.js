@@ -111,7 +111,7 @@ try {
   await register(6, 1000);
   const box = calls.find((c) => c.reply_markup?.keyboard)?.reply_markup.keyboard[0][0];
   assert.match(box.web_app.url, /\?lang=ar$/);
-  await until(() => texts(1).some((x) => x.includes('هل تؤكد')) && texts(1).some((x) => x.includes('طلب تسجيل موعد #1')), 'request card');
+  await until(() => texts(1).some((x) => x.includes('هل تؤكد')) && texts(1).some((x) => /طلب تسجيل موعد .?#1/.test(x)), 'request card');
   await press(1, 'ok:1');
   await press(1, 'ok:2');
   assert.match(last(5), /تم تأكيد موعدك/);

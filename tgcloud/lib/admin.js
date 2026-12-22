@@ -11,6 +11,8 @@ import {
 } from './tg.js';
 import { buildXlsx } from './xlsx.js';
 
+/** رقم الطلب. علامة الاتجاه المخفية تمنع ظهوره 1# داخل النص العربي. */
+const num = (id) => `\u200E#${id}`;
 const LINE = '━━━━━━━━━━━━━━';
 const TITLES = { new: '📥 طلب تسجيل موعد', postpone: '🔄 طلب تأجيل موعد', cancel: '🚫 طلب إلغاء موعد' };
 const EXPECTED_NAME = /buchungsbest(ä|ae|a)tigung|pr(ü|ue|u)fungseinladung/i;
@@ -31,7 +33,7 @@ export async function sendRequestCard(r) {
   const exam = r.exam_id ? await db.getExam(r.exam_id) : null;
   const when = (d) => `<b>${fmtLong(d)}</b> (${relative(d)})`;
   const lines = [
-    `<b>${TITLES[r.kind]} #${r.id}</b>`,
+    `<b>${TITLES[r.kind]} ${num(r.id)}</b>`,
     LINE,
     `👤 <b>الاسم:</b> ${esc(s.first_name)}`,
     `🔗 <b>اليوزر:</b> ${s.username ? `@${esc(s.username)}` : '—'}`,
@@ -49,7 +51,7 @@ export async function sendRequestCard(r) {
 
   let failed = 0;
   for (const [i, p] of proofs.entries()) {
-    const caption = `📎 دليل ${i + 1}/${proofs.length} – طلب #${r.id}`;
+    const caption = `📎 دليل ${i + 1}/${proofs.length} – طلب ${num(r.id)}`;
     try {
       if (p.kind === 'photo') await api.sendPhoto({ chat_id: admin.id, photo: p.file_id, caption });
       else await api.sendDocument({ chat_id: admin.id, document: p.file_id, caption });
@@ -58,7 +60,7 @@ export async function sendRequestCard(r) {
       console.error(`proof ${p.id} failed: ${e.description ?? e.message}`);
     }
   }
-  await send(admin.id, `الطلب #${r.id}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
+  await send(admin.id, `الطلب ${num(r.id)}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
     decideButtons(r.id, s.username));
 }
 
@@ -67,7 +69,7 @@ async function warnings(r, proofs) {
   const notes = [];
   const duplicates = await db.duplicateProofs(r);
   if (duplicates.length) {
-    notes.push(`🚨 نفس الملف بالضبط أرسله طالب آخر في الطلب ${duplicates.map((d) => `#${d}`).join('، ')}`);
+    notes.push(`🚨 نفس الملف بالضبط أرسله طالب آخر في الطلب ${duplicates.map((d) => num(d)).join('، ')}`);
   }
   if (r.kind !== 'new') {
     const others = (await db.examStudents(r.exam_id)).filter((s) => s.tg_id !== r.student_id).length;
@@ -79,7 +81,7 @@ async function warnings(r, proofs) {
   }
   const known = await db.findBranch(r.country, r.city);
   if (!known?.active) {
-    notes.push('🆕 هذا الفرع ليس في قائمتك. إذا أكدت الطلب سيُضاف إليها.');
+    notes.push('➕ هذا الفرع ليس في قائمتك. إذا أكدت الطلب سيُضاف إليها.');
   }
   const same = (await db.queue()).find((e) => e.exam_date === r.exam_date && e.country === known?.country && e.city === known?.city);
   if (same) notes.push(`✅ هذا الموعد موجود لديك من قبل (الطلاب المؤكدون: ${same.students}).`);
@@ -90,7 +92,7 @@ async function warnings(r, proofs) {
 
 async function alreadyHandled(u, id) {
   const r = await db.getRequest(id);
-  await edit(u, `الطلب #${id}: ${{ approved: 'مؤكد', rejected: 'مرفوض' }[r?.status] ?? 'غير موجود'} من قبل.`);
+  await edit(u, `الطلب ${num(id)}: ${{ approved: 'مؤكد', rejected: 'مرفوض' }[r?.status] ?? 'غير موجود'} من قبل.`);
 }
 
 async function approve(u, id) {
@@ -106,7 +108,7 @@ async function approve(u, id) {
   const others = r.kind === 'new' ? 0 : await notifyOthers({
     kind: r.kind, examId: r.exam_id, oldExamId: r.kind === 'postpone' ? oldExamId : null, except: r.student_id,
   });
-  await edit(u, `✅ <b>تم تأكيد الطلب #${id}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
+  await edit(u, `✅ <b>تم تأكيد الطلب ${num(id)}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
     (reached ? '📨 وصلت رسالة التأكيد للطالب.' : '⚠️ لم تصل الرسالة للطالب (ربما حظر البوت).') + others);
 }
 
@@ -125,7 +127,7 @@ async function reject(u, id, reason) {
   const t = textsFor(s);
   const reached = await trySend(r.student_id, t.rejected(examText(exam, langOf(s)), reasonFor(s, reason)),
     await contactAdmin(s, [btn(t.b.newRequest, r.kind === 'new' ? 'new' : 'change')]));
-  await edit(u, `❌ رُفض الطلب #${id}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
+  await edit(u, `❌ رُفض الطلب ${num(id)}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
 }
 
 // ───────────── لوحة التحكم ─────────────
@@ -390,9 +392,9 @@ export async function adminCallback(u, data) {
       await next(u, await db.setExamDone(id, false) ? '↩️ تم التراجع.\n\n' : '');
     },
     ok: () => approve(u, id),
-    no: () => edit(u, `الطلب #${id}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
+    no: () => edit(u, `الطلب ${num(id)}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
       inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])),
-    back: () => edit(u, `الطلب #${id}: هل تؤكد؟`, decideButtons(id)),
+    back: () => edit(u, `الطلب ${num(id)}: هل تؤكد؟`, decideButtons(id)),
     rj: () => reject(u, id, ar.rejectReasons[Number(b)]),
   };
   if (!Object.hasOwn(actions, action)) return false;
