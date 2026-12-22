@@ -1,3 +1,4 @@
+// النصوص العربية. النسخة الألمانية بنفس المفاتيح في texts.de.js، وأي مفتاح ناقص يكشفه npm test.
 import { CHANNEL_LINK, MAX_FILE_MB, MAX_PROOFS } from './config.js';
 
 export const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -9,7 +10,45 @@ const QUESTIONS =
   '3- أي <b>نسخة نقاط (أسئلة)</b> جاءتك، خصوصاً في <b>Teil 2</b>؟\n\n' +
   'إذا لم تعرف النسخة، اطلب من الأدمن أن يريك كل النسخ وحدد أنت النسخة التي جاءتك.';
 
-export const T = {
+export const ar = {
+  // ── الأزرار ──
+  b: {
+    subscribed: '✅ اشتركت',
+    noUsername: '❓ ليس لديك يوزر خاص؟ اضغط هنا',
+    usernameDone: '✅ أنشأت اليوزر',
+    resume: '▶️ متابعة الطلب غير المكتمل',
+    new: '➕ تسجيل موعد امتحان',
+    change: '🔄 المعهد أجّل أو ألغى موعدي',
+    status: '📋 مواعيدي',
+    why: '💡 لماذا تجربتي مهمة؟',
+    whyThis: '💡 لماذا نفعل هذا؟',
+    prev: '◀️ السابق',
+    next: 'التالي ▶️',
+    otherBranch: '✍️ فرعي غير موجود في القائمة',
+    backToCountries: '↩️ رجوع إلى الدول',
+    openDate: '📅 افتح صندوق التاريخ',
+    cancel: '❌ إلغاء',
+    submit: '✅ إرسال للأدمن',
+    restart: '✏️ البدء من جديد',
+    postpone: '📅 تأجيل إلى تاريخ جديد',
+    cancelExam: '🚫 إلغاء الموعد',
+    contactAdmin: '✉️ تواصل مع الأدمن',
+    newRequest: '🔁 طلب جديد',
+  },
+  commands: [
+    ['start', 'القائمة الرئيسية'],
+    ['termin', 'تسجيل موعد امتحان'],
+    ['change', 'المعهد أجّل أو ألغى موعدي'],
+    ['status', 'مواعيدي'],
+    ['warum', 'لماذا تجربتك مهمة؟'],
+    ['email', 'تغيير البريد'],
+    ['arabic', 'اللغة العربية'],
+    ['deutsch', 'Deutsch – اللغة الألمانية'],
+  ],
+  description: 'بوت JYRY GROUP لتسجيل مواعيد امتحان الكتابة Goethe B2.\n\nسجّل موعدك مع الدليل، وستنزل توقعاتك في الوقت ' +
+    'المناسب.\n\nاضغط START للبدء 👇',
+  shortDescription: 'تسجيل مواعيد Goethe B2 Schreiben – JYRY GROUP',
+  languageSet: '✅ لغة البوت الآن: <b>العربية</b>\n\nFür Deutsch: /deutsch',
   // ── الاشتراك والتسجيل ──
   subscribe: (name) =>
     `أهلاً ${esc(name)} 👋\n\nأنا بوت <b>JYRY ERWARTUNGEN</b>. أسجّل مواعيد امتحان الكتابة <b>Goethe B2 Schreiben</b> ` +
@@ -116,15 +155,27 @@ export const T = {
   cancelled: 'تم الإلغاء. يمكنك البدء من جديد عبر /start',
   fallback: 'لم أفهم رسالتك. افتح القائمة عبر /start',
   error: '⚠️ حدث خطأ مؤقت. حاول مرة أخرى عبر /start',
-};
 
-export const REJECT_REASONS = [
-  'الدليل غير واضح أو غير مقروء',
-  'الملف ليس صادراً من معهد Goethe',
-  'التاريخ لا يطابق الدليل',
-  'الدليل لا يخص قسم الكتابة (Schreiben)',
-  'الموعد غير موجود على موقع Goethe',
-];
+  // ── حالة الموعد ──
+  statusTitle: '📋 <b>مواعيدك</b>',
+  statusPending: '⏳ بانتظار تأكيد الأدمن',
+  statusRejected: (reason) => `❌ مرفوض: ${esc(reason)}`,
+  statusCancelled: '🚫 ألغاه المعهد',
+  statusDone: '🏁 انتهى',
+  statusConfirmed: '✅ مؤكد',
+  summaryCancel: '🚫 إلغاء من المعهد',
+  summaryPostpone: '🔄 تأجيل من المعهد',
+  summaryNewDate: (d) => `➡️ الجديد: <b>${d}</b>`,
+
+  // الترتيب مهم: نفس الترتيب في texts.de.js
+  rejectReasons: [
+    'الدليل غير واضح أو غير مقروء',
+    'الملف ليس صادراً من معهد Goethe',
+    'التاريخ لا يطابق الدليل',
+    'الدليل لا يخص قسم الكتابة (Schreiben)',
+    'الموعد غير موجود على موقع Goethe',
+  ],
+};
 
 export const ADMIN_HELP = `🛠 <b>أوامر الأدمن</b>
 
@@ -148,8 +199,9 @@ export const ADMIN_HELP = `🛠 <b>أوامر الأدمن</b>
 <b>الفروع</b>
 /branches – عرض القائمة
 <code>/addbranch
-العراق | أربيل
-الأردن | عمّان</code>
+العراق | أربيل | Irak | Erbil
+الأردن | عمّان | Jordanien | Amman</code>
+الاسم الألماني يظهر لمن اختار /deutsch
 <code>/delbranch 5</code> – إخفاء فرع من القائمة
 
 /setup – فحص إعدادات البوت`;

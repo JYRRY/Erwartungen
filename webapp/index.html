@@ -39,8 +39,8 @@
 </head>
 <body>
 <form id="form" novalidate>
-  <h1><label for="date">تاريخ امتحان الكتابة</label></h1>
-  <p>اكتب الأرقام فقط: اليوم ثم الشهر ثم السنة. النقاط تُكتب تلقائياً.</p>
+  <h1><label for="date" id="title">تاريخ امتحان الكتابة</label></h1>
+  <p id="hint">اكتب الأرقام فقط: اليوم ثم الشهر ثم السنة. النقاط تُكتب تلقائياً.</p>
   <input id="date" type="text" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="05.09.2026" aria-describedby="info">
   <div id="info" role="status"></div>
   <button id="ok" disabled>تأكيد التاريخ</button>
@@ -53,8 +53,39 @@
   app?.ready();
   app?.expand();
 
-  const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  const TEXTS = {
+    ar: {
+      days: ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'],
+      months: ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
+      long: (d, day, m, y) => `${d}، ${day} ${m} ${y}`,
+      badDay: 'اليوم يجب أن يكون بين 01 و 31',
+      badMonth: 'الشهر يجب أن يكون بين 01 و 12',
+      noSuchDay: 'هذا اليوم غير موجود في هذا الشهر',
+      past: 'هذا التاريخ مضى. أدخل تاريخ امتحان قادم',
+      far: 'هذا التاريخ بعيد جداً. تأكد من السنة',
+    },
+    de: {
+      title: 'Prüfungsdatum Schreiben',
+      hint: 'Gib nur die Zahlen ein: Tag, Monat, Jahr. Die Punkte kommen automatisch.',
+      ok: 'Datum bestätigen',
+      days: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+      months: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+      long: (d, day, m, y) => `${d}, ${day}. ${m} ${y}`,
+      badDay: 'Der Tag muss zwischen 01 und 31 liegen',
+      badMonth: 'Der Monat muss zwischen 01 und 12 liegen',
+      noSuchDay: 'Diesen Tag gibt es in diesem Monat nicht',
+      past: 'Dieses Datum liegt in der Vergangenheit',
+      far: 'Dieses Datum liegt zu weit in der Zukunft. Prüfe das Jahr',
+    },
+  };
+  const german = new URLSearchParams(location.search).get('lang') === 'de';
+  const t = german ? TEXTS.de : TEXTS.ar;
+  if (german) {
+    document.documentElement.lang = 'de';
+    document.documentElement.dir = 'ltr';
+    document.title = t.title;
+    for (const id of ['title', 'hint', 'ok']) document.getElementById(id).textContent = t[id];
+  }
 
   // لوحة المفاتيح العربية قد ترسل ٠٥ بدل 05
   const digitsOf = (s) => s
@@ -72,14 +103,14 @@
 
   function check(d) {
     const day = +d.slice(0, 2), month = +d.slice(2, 4), year = +d.slice(4);
-    if (d.length >= 2 && (day < 1 || day > 31)) return { error: 'اليوم يجب أن يكون بين 01 و 31' };
-    if (d.length >= 4 && (month < 1 || month > 12)) return { error: 'الشهر يجب أن يكون بين 01 و 12' };
+    if (d.length >= 2 && (day < 1 || day > 31)) return { error: t.badDay };
+    if (d.length >= 4 && (month < 1 || month > 12)) return { error: t.badMonth };
     if (d.length < 8) return {};
     const date = new Date(year, month - 1, day);
-    if (date.getMonth() !== month - 1 || date.getFullYear() !== year) return { error: 'هذا اليوم غير موجود في هذا الشهر' };
-    if (date < new Date().setHours(0, 0, 0, 0)) return { error: 'هذا التاريخ مضى. أدخل تاريخ امتحان قادم' };
-    if (date - Date.now() > 548 * 864e5) return { error: 'هذا التاريخ بعيد جداً. تأكد من السنة' };
-    return { text: `${DAYS[date.getDay()]}، ${day} ${MONTHS[month - 1]} ${year}` };
+    if (date.getMonth() !== month - 1 || date.getFullYear() !== year) return { error: t.noSuchDay };
+    if (date < new Date().setHours(0, 0, 0, 0)) return { error: t.past };
+    if (date - Date.now() > 548 * 864e5) return { error: t.far };
+    return { text: t.long(t.days[date.getDay()], day, t.months[month - 1], year) };
   }
 
   input.addEventListener('input', (e) => {

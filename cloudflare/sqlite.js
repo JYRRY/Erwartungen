@@ -35,6 +35,8 @@ export const unique = indexOf('UNIQUE INDEX');
 
 /** ddl: أوامر الإنشاء، ويمكن تكرارها بأمان. */
 export const table = (name, columns, extras) => ({
+  name,
+  columns: Object.values(columns).map((c) => ({ name: c.name, ddl: c.ddl })),
   ddl: [
     `CREATE TABLE IF NOT EXISTS ${name} (${Object.values(columns).map((c) => c.ddl).join(', ')})`,
     ...Object.values(extras?.(columns) ?? {}).map((f) => f(name)),

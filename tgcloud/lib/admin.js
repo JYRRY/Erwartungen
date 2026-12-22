@@ -3,10 +3,11 @@ import { api, kv, tasks, InputFile } from 'sdk';
 import * as db from './store.js';
 import { CHANNEL, REMIND_DAYS } from './config.js';
 import { addDays, fmt, fmtLong, fmtTime, parseDate, relative, today } from './dates.js';
-import { ADMIN_HELP, esc, REJECT_REASONS, T } from './texts.js';
+import { LANGS, langOf, reasonFor, textsFor } from './i18n.js';
+import { ADMIN_HELP, ar, esc } from './texts.js';
 import {
-  btn, channelButton, contactAdmin, discussionId, edit, examText, getAdmin, inline, link, parseBranch, removeButtons,
-  send, trySend, webappUrl,
+  btn, channelButton, contactAdmin, discussionId, edit, examText, getAdmin, inline, link, parseBranch,
+  parseBranchNames, removeButtons, send, trySend, webappUrl,
 } from './tg.js';
 import { buildXlsx } from './xlsx.js';
 
@@ -35,6 +36,7 @@ export async function sendRequestCard(r) {
     `👤 <b>الاسم:</b> ${esc(s.first_name)}`,
     `🔗 <b>اليوزر:</b> ${s.username ? `@${esc(s.username)}` : '—'}`,
     `📧 <b>البريد:</b> <code>${esc(s.email)}</code>`,
+    `🌐 <b>اللغة:</b> ${langOf(s) === 'de' ? 'الألمانية' : 'العربية'}`,
     `🌍 <b>الدولة:</b> ${esc(exam?.country ?? r.country)}`,
     `🏛 <b>الفرع:</b> ${esc(exam?.city ?? r.city)}`,
     r.kind === 'new' ? `📅 <b>الموعد:</b> ${when(r.exam_date)}` : `📅 <b>الموعد الحالي:</b> ${when(exam.exam_date)}`,
@@ -75,11 +77,11 @@ async function warnings(r, proofs) {
   if (!proofs.some((p) => EXPECTED_NAME.test(p.file_name))) {
     notes.push(`⚠️ اسم الملف غير معتاد: ${proofs.map((p) => `<code>${esc(p.file_name)}</code>`).join('، ')}`);
   }
-  const key = db.branchKey(r.country, r.city);
-  if (!(await db.branches()).some((b) => b.key === key)) {
+  const known = await db.findBranch(r.country, r.city);
+  if (!known?.active) {
     notes.push('🆕 هذا الفرع ليس في قائمتك. إذا أكدت الطلب سيُضاف إليها.');
   }
-  const same = (await db.queue()).find((e) => e.exam_date === r.exam_date && db.branchKey(e.country, e.city) === key);
+  const same = (await db.queue()).find((e) => e.exam_date === r.exam_date && e.country === known?.country && e.city === known?.city);
   if (same) notes.push(`✅ هذا الموعد موجود لديك من قبل (الطلاب المؤكدون: ${same.students}).`);
   return notes;
 }
@@ -95,13 +97,15 @@ async function approve(u, id) {
   const result = await db.approveRequest(id);
   if (!result) return alreadyHandled(u, id);
   const { request: r, oldExamId } = result;
-  const exam = examText(await db.getExam(r.exam_id));
-  const text = { new: T.approvedNew, postpone: T.approvedPostpone, cancel: T.approvedCancel }[r.kind](exam);
+  const row = await db.getExam(r.exam_id);
+  const exam = examText(row);
+  const s = await db.getStudent(r.student_id);
+  const t = textsFor(s);
+  const text = { new: t.approvedNew, postpone: t.approvedPostpone, cancel: t.approvedCancel }[r.kind](examText(row, langOf(s)));
   const reached = await trySend(r.student_id, text, channelButton());
   const others = r.kind === 'new' ? 0 : await notifyOthers({
     kind: r.kind, examId: r.exam_id, oldExamId: r.kind === 'postpone' ? oldExamId : null, except: r.student_id,
   });
-  const s = await db.getStudent(r.student_id);
   await edit(u, `✅ <b>تم تأكيد الطلب #${id}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
     (reached ? '📨 وصلت رسالة التأكيد للطالب.' : '⚠️ لم تصل الرسالة للطالب (ربما حظر البوت).') + others);
 }
@@ -116,9 +120,11 @@ async function notifyOthers(input) {
 async function reject(u, id, reason) {
   const r = reason && await db.rejectRequest(id, reason);
   if (!r) return alreadyHandled(u, id);
-  const exam = r.exam_id ? await db.getExam(r.exam_id) : r;
-  const reached = await trySend(r.student_id, T.rejected(examText(exam), reason),
-    await contactAdmin([btn('🔁 طلب جديد', r.kind === 'new' ? 'new' : 'change')]));
+  const exam = r.exam_id ? await db.getExam(r.exam_id) : (await db.withNames([r]))[0];
+  const s = await db.getStudent(r.student_id);
+  const t = textsFor(s);
+  const reached = await trySend(r.student_id, t.rejected(examText(exam, langOf(s)), reasonFor(s, reason)),
+    await contactAdmin(s, [btn(t.b.newRequest, r.kind === 'new' ? 'new' : 'change')]));
   await edit(u, `❌ رُفض الطلب #${id}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
 }
 
@@ -208,7 +214,8 @@ async function branches(u) {
   const all = await db.branches();
   if (!all.length) return send(u.id, 'قائمة الفروع فارغة. أضف الفروع عبر /addbranch (الشرح في /help)');
   await sendLong(u.id, grouped(`🏛 <b>الفروع (${all.length})</b>`, all,
-    (b) => `🌍 <b>${esc(b.country)}</b>`, (b) => esc(b.city)));
+    (b) => `🌍 <b>${esc(b.country)}</b>${b.country_de ? ` (${esc(b.country_de)})` : ''}`,
+    (b) => esc(b.city) + (b.city_de ? ` (${esc(b.city_de)})` : ' ⚠️ بدون اسم ألماني')));
 }
 
 async function exportXlsx(u) {
@@ -261,14 +268,6 @@ async function activeExam(u, id) {
 
 // ───────────── الإعداد ─────────────
 
-const STUDENT_COMMANDS = [
-  ['start', 'القائمة الرئيسية'],
-  ['termin', 'تسجيل موعد امتحان'],
-  ['change', 'المعهد أجّل أو ألغى موعدي'],
-  ['status', 'مواعيدي'],
-  ['warum', 'لماذا تجربتك مهمة؟'],
-  ['email', 'تغيير البريد'],
-];
 const ADMIN_COMMANDS = [
   ['admin', '🛠 لوحة التحكم'],
   ['next', '⏭ الموعد المستحق الآن'],
@@ -293,17 +292,19 @@ async function setup(u) {
     }
   };
   const list = (c) => c.map(([command, description]) => ({ command, description }));
-  await step('قائمة أوامر الطلاب', () =>
-    api.setMyCommands({ commands: list(STUDENT_COMMANDS), scope: { type: 'all_private_chats' } }));
+  // النسخة بدون language_code هي الافتراضية، والألمانية تظهر لمن لغة تيليجرام عنده ألمانية
+  const eachLang = async (fn) => {
+    await fn(LANGS.ar, {});
+    await fn(LANGS.de, { language_code: 'de' });
+  };
+  await step('قائمة أوامر الطلاب (عربي + ألماني)', () => eachLang((t, code) =>
+    api.setMyCommands({ commands: list(t.commands), scope: { type: 'all_private_chats' }, ...code })));
   await step('قائمة أوامر الأدمن', () =>
-    api.setMyCommands({ commands: list([...ADMIN_COMMANDS, ...STUDENT_COMMANDS]), scope: { type: 'chat', chat_id: u.id } }));
-  await step('وصف البوت', async () => {
-    await api.setMyDescription({
-      description: 'بوت JYRY GROUP لتسجيل مواعيد امتحان الكتابة Goethe B2.\n\nسجّل موعدك مع الدليل، ' +
-        'وستنزل توقعاتك في الوقت المناسب.\n\nاضغط START للبدء 👇',
-    });
-    await api.setMyShortDescription({ short_description: 'تسجيل مواعيد Goethe B2 Schreiben – JYRY GROUP' });
-  });
+    api.setMyCommands({ commands: list([...ADMIN_COMMANDS, ...ar.commands]), scope: { type: 'chat', chat_id: u.id } }));
+  await step('وصف البوت (عربي + ألماني)', () => eachLang(async (t, code) => {
+    await api.setMyDescription({ description: t.description, ...code });
+    await api.setMyShortDescription({ short_description: t.shortDescription, ...code });
+  }));
   const me = await api.getMe();
   const mustBeAdmin = async (chat_id) => {
     const m = await api.getChatMember({ chat_id, user_id: me.id });
@@ -328,7 +329,7 @@ export async function claimAdmin(u) {
 // ───────────── التوجيه ─────────────
 
 const ADD_USAGE = 'الصيغة:\n<code>/add\n05.09.2026 | العراق | أربيل</code>';
-const BRANCH_USAGE = 'الصيغة:\n<code>/addbranch\nالعراق | أربيل</code>';
+const BRANCH_USAGE = 'الصيغة:\n<code>/addbranch\nالعراق | أربيل | Irak | Erbil</code>';
 
 const COMMANDS = {
   admin: panel,
@@ -350,7 +351,7 @@ const COMMANDS = {
     return date && b ? db.addExam(...b, date) : false;
   }),
   addbranch: (u, arg) => eachLine(u, arg, BRANCH_USAGE, async (line) => {
-    const b = parseBranch(line);
+    const b = parseBranchNames(line);
     return b ? db.addBranch(...b) : false;
   }),
   delbranch: async (u, arg) => {
@@ -398,9 +399,9 @@ export async function adminCallback(u, data) {
     },
     ok: () => approve(u, id),
     no: () => edit(u, `الطلب #${id}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
-      inline(...REJECT_REASONS.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])),
+      inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])),
     back: () => edit(u, `الطلب #${id}: هل تؤكد؟`, decideButtons(id)),
-    rj: () => reject(u, id, REJECT_REASONS[Number(b)]),
+    rj: () => reject(u, id, ar.rejectReasons[Number(b)]),
   };
   if (!Object.hasOwn(actions, action)) return false;
   await api.answerCallbackQuery({ callback_query_id: u.callbackId }).catch(() => {});

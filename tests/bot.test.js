@@ -11,7 +11,9 @@ import onCallback from '../tgcloud/handlers/callback_query.js';
 import daily from '../tgcloud/tasks/daily.js';
 import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
 import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
-import { parseBranch } from '../tgcloud/lib/tg.js';
+import { parseBranch, parseBranchNames } from '../tgcloud/lib/tg.js';
+import { ar } from '../tgcloud/lib/texts.js';
+import { de } from '../tgcloud/lib/texts.de.js';
 
 const OWNER = 1;
 let updateId = 0;
@@ -38,10 +40,16 @@ const exam = (id) => db.get(sql`SELECT * FROM exams WHERE id = ${id}`);
 const inDays = (n) => fmt(addDays(today(), n));
 const join2 = (id) => { world.channel.set(id, 'member'); world.group.set(id, 'member'); };
 
+/** أول /start يسأل عن اللغة */
+async function begin(id, lang = 'ar') {
+  await say(id, '/start');
+  if (/Wähle deine Sprache/.test(last(id))) await press(id, `lang:${lang}`);
+}
+
 /** يسجل طالباً كاملاً ويقدم طلب موعد */
 async function register(id, { date = inDays(30), place = 'العراق - أربيل', file } = {}) {
   join2(id);
-  await say(id, '/start');
+  await begin(id);
   await say(id, `user${id}@gmail.com`);
   if ((await db.all(sql`SELECT 1 FROM branches WHERE active = 1`)).length) await press(id, 'bx');
   await say(id, place);
@@ -60,7 +68,7 @@ beforeEach(async () => {
 });
 
 test('رحلة الطالب كاملة حتى التأكيد', async () => {
-  await say(5, '/start');
+  await begin(5);
   assert.match(last(5), /اشترك في القناتين/);
   assert.deepEqual(buttons(5).map((b) => b.url ?? b.callback_data),
     ['https://t.me/JYRYGROUP', 'https://t.me/+O7svcUYujCc0MWFk', 'sub']);
@@ -142,7 +150,7 @@ test('رحلة الطالب كاملة حتى التأكيد', async () => {
 test('بدون يوزر: شرح ثم متابعة من نفس المكان', async () => {
   people.set(6, {});
   join2(6);
-  await say(6, '/start');
+  await begin(6);
   await say(6, 'x@gmail.com');
   assert.match(last(6), /ليس لديك يوزر/);
   await press(6, 'uguide');
@@ -339,8 +347,8 @@ test('إشعار دفعات كبيرة بدون تكرار أو نسيان', asy
 
 test('البوت ليس مشرفاً: تنبيه الأدمن مرة واحدة والطالب لا يمر', async () => {
   world.botIsAdmin = false;
-  await say(5, '/start');
-  await say(6, '/start');
+  await begin(5);
+  await begin(6);
   assert.match(last(5), /عطل مؤقت/);
   assert.equal(sentTo(OWNER).length, 1);
 });
@@ -368,6 +376,100 @@ test('الأسماء الخبيثة لا تكسر HTML ولا Excel', async () =
   const out = execFileSync('python3', ['-I', '-c', py, file], { encoding: 'utf8' });
   assert.match(out, /=1\+1 &lt;b&gt;/);
   assert.ok(!out.includes('<f>'));
+});
+
+test('الطالب الألماني لا يرى أي كلمة عربية في كل الرحلة', async () => {
+  await say(OWNER, '/addbranch\nالعراق | أربيل | Irak | Erbil\nالأردن | عمّان | Jordanien | Amman');
+  people.set(8, {});
+  await say(8, '/start');
+  assert.deepEqual(buttons(8).map((b) => b.callback_data), ['lang:ar', 'lang:de']);
+  calls.length = 0;
+  await press(8, 'lang:de');
+  assert.match(last(8), /tritt bitte beiden Kanälen bei/);
+  await press(8, 'sub');
+  join2(8);
+  await press(8, 'sub');
+  await say(8, 'x@web.de');
+  await say(8, 'x@gmail.com');
+  await press(8, 'uguide');
+  await press(8, 'ucheck');
+  people.set(8, { username: 'hans_b2' });
+  await press(8, 'ucheck');
+  assert.deepEqual(buttons(8).slice(0, 2).map((b) => b.text), ['Irak', 'Jordanien']);
+  await press(8, 'c:1:0');
+  await press(8, 'bx');
+  await say(8, 'Erbil');
+  await say(8, 'Irak - Erbil');                              // يُطابق الفرع العربي الموجود
+  assert.match(last(8), /Irak – Erbil[\s\S]*Wann ist deine Prüfung/);
+  await say(8, '1.1.2027');
+  await say(8, inDays(-3));
+  await say(8, inDays(30));
+  await say(8, 'hallo');
+  await pdf(8, 'D');
+  assert.match(last(8), /Irak – Erbil[\s\S]*(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag), [\s\S]*in 30 Tagen/);
+  await press(8, 'submit');
+  await say(8, '/status');
+  const card = sentTo(OWNER).find((t) => t.includes('#1'));
+  assert.ok(card.includes('العراق') && card.includes('الألمانية') && !card.includes('🆕'), card);
+  await press(OWNER, 'rj:1:2');
+  assert.match(last(8), /Das Datum stimmt nicht/);
+  await say(8, '/status');
+  assert.match(last(8), /Abgelehnt: Das Datum stimmt nicht/);
+
+  await press(8, 'new');
+  await press(8, 'b:1');
+  await say(8, inDays(30));
+  await pdf(8, 'D2');
+  await press(8, 'submit');
+  await press(OWNER, 'ok:2');
+  assert.match(last(8), /Dein Termin ist bestätigt/);
+  assert.equal((await db.all(sql`SELECT 1 FROM branches`)).length, 2);
+  await say(8, '/warum');
+  await say(8, '/change');
+  await press(8, 'ch:1');
+  await press(8, 'chp:1');
+  await say(8, '❌ Abbrechen');
+  await say(OWNER, `/move 1 ${inDays(40)}`);
+  await drainTasks();
+  assert.match(last(8), /Das Institut hat deinen Termin verschoben/);
+  await say(8, '/start');
+
+  const shown = calls.filter((c) => c.chat_id === 8 || c.method === 'answerCallbackQuery' || c.scope?.chat_id === 8);
+  const leaks = JSON.stringify(shown.map(({ text, reply_markup, commands }) => ({ text, reply_markup, commands })))
+    .replaceAll(de.languageSet.replaceAll('\n', '\\n'), '').replace(/العربية – Arabisch/g, '').match(/.{0,40}[\u0600-\u06FF]+.{0,20}/g);
+  assert.equal(leaks, null);
+
+  await say(8, '/arabic');
+  assert.match(last(8), /اختر ما تريد/);
+  await say(8, '/status');
+  assert.match(last(8), /العراق – أربيل[\s\S]*مؤكد/);
+});
+
+test('تبديل اللغة في منتصف الطلب يكمل من نفس المكان', async () => {
+  await begin(5);
+  join2(5);
+  await press(5, 'sub');
+  await say(5, 'a@gmail.com');
+  await say(5, 'مصر - القاهرة');
+  await say(5, '/deutsch');
+  assert.match(last(5), /Wann ist deine Prüfung/);
+  await say(5, inDays(9));
+  await say(5, '/arabic');
+  assert.match(last(5), /أرفق الدليل/);
+});
+
+test('النصوص العربية والألمانية بنفس المفاتيح', () => {
+  const shape = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) =>
+    [k, Array.isArray(v) ? v.length : typeof v === 'object' ? shape(v) : typeof v]));
+  assert.deepEqual(shape(de), shape(ar));
+  assert.deepEqual(de.commands.map((c) => c[0]), ar.commands.map((c) => c[0]));
+  for (const t of [ar, de]) {
+    assert.ok(t.shortDescription.length <= 120 && t.description.length <= 512);
+    for (const [, d] of t.commands) assert.ok(d.length <= 256);
+  }
+  assert.deepEqual(parseBranchNames('العراق | أربيل | Irak | Erbil'), ['العراق', 'أربيل', 'Irak', 'Erbil']);
+  assert.deepEqual(parseBranchNames('العراق | أربيل'), ['العراق', 'أربيل']);
+  assert.equal(parseBranchNames('العراق | أربيل | Irak'), null);
 });
 
 test('الأدوات: SHA-256 والتاريخ والتوقيت والفروع', () => {

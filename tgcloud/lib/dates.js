@@ -1,4 +1,7 @@
-const WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const WEEKDAYS = {
+  ar: ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'],
+  de: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+};
 const DAY = 86_400_000;
 const utc = (iso) => Date.parse(`${iso}T00:00:00Z`);
 
@@ -16,7 +19,8 @@ export function parseDate(input) {
 }
 
 export const fmt = (iso) => iso.split('-').reverse().join('.');
-export const fmtLong = (iso) => `${WEEKDAYS[new Date(utc(iso)).getUTCDay()]} ${fmt(iso)}`;
+export const fmtLong = (iso, lang = 'ar') =>
+  `${WEEKDAYS[lang][new Date(utc(iso)).getUTCDay()]}${lang === 'de' ? ',' : ''} ${fmt(iso)}`;
 export const addDays = (iso, n) => new Date(utc(iso) + n * DAY).toISOString().slice(0, 10);
 
 /** توقيت ألمانيا. التوقيت الصيفي: من آخر أحد في مارس إلى آخر أحد في أكتوبر، الساعة 01:00 UTC. */
@@ -37,8 +41,12 @@ export const fmtTime = (unix) => {
   return `${fmt(s.slice(0, 10))} ${s.slice(11, 16)}`;
 };
 
-export function relative(iso) {
+export function relative(iso, lang = 'ar') {
   const n = Math.round((utc(iso) - utc(today())) / DAY);
+  if (lang === 'de') {
+    const near = { 0: 'heute', 1: 'morgen', '-1': 'gestern' }[n];
+    return near ?? (n > 0 ? `in ${n} Tagen` : `vor ${-n} Tagen`);
+  }
   if (n === 0) return 'اليوم';
   if (n === 1) return 'غداً';
   if (n === -1) return 'أمس';

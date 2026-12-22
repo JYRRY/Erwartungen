@@ -17,6 +17,7 @@ export const touchStudent = (from) => first(sql`
   RETURNING *`);
 export const getStudent = (id) => db.get(sql`SELECT * FROM students WHERE tg_id = ${id}`);
 export const setState = (id, state) => db.run(sql`UPDATE students SET state = ${state} WHERE tg_id = ${id}`);
+export const setLang = (id, lang) => db.run(sql`UPDATE students SET lang = ${lang} WHERE tg_id = ${id}`);
 export const setEmail = (id, email) =>
   db.run(sql`UPDATE students SET email = ${email}, state = '' WHERE tg_id = ${id}`);
 
@@ -27,12 +28,33 @@ const norm = (s) => s.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replac
   .replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
 export const branchKey = (country, city) => `${norm(country)}|${norm(city)}`;
 
-export const branches = () =>
-  db.all(sql`SELECT id, key, country, city FROM branches WHERE active = 1 ORDER BY country, city`);
-export const getBranch = (id) => db.get(sql`SELECT id, key, country, city FROM branches WHERE id = ${id}`);
-export const addBranch = (country, city) => first(sql`
-  INSERT INTO branches (key, country, city) VALUES (${branchKey(country, city)}, ${country}, ${city})
-  ON CONFLICT (key) DO UPDATE SET active = 1 RETURNING id, country, city`);
+export const branches = () => db.all(sql`SELECT * FROM branches WHERE active = 1 ORDER BY country, city`);
+export const getBranch = (id) => db.get(sql`SELECT * FROM branches WHERE id = ${id}`);
+
+/** يجد الفرع بالاسم العربي أو الألماني: "العراق - أربيل" و"Irak - Erbil" فرع واحد. */
+function match(all, country, city) {
+  const key = branchKey(country, city);
+  return all.find((b) => b.key === key || (b.country_de && b.city_de && branchKey(b.country_de, b.city_de) === key));
+}
+export const findBranch = async (country, city) => match(await db.all(sql`SELECT * FROM branches`), country, city);
+/** يضيف الأسماء الألمانية لطلبات محفوظ فيها اسم الفرع كنص. */
+export async function withNames(list) {
+  const all = await db.all(sql`SELECT * FROM branches`);
+  return list.map((r) => {
+    const b = r.city && match(all, r.country, r.city);
+    return b ? { ...r, country: b.country, city: b.city, country_de: b.country_de, city_de: b.city_de } : r;
+  });
+}
+export async function addBranch(country, city, countryDe = null, cityDe = null) {
+  const known = await findBranch(country, city);
+  if (known) {
+    return first(sql`UPDATE branches SET active = 1, country_de = COALESCE(${countryDe}, country_de),
+      city_de = COALESCE(${cityDe}, city_de) WHERE id = ${known.id} RETURNING *`);
+  }
+  return first(sql`INSERT INTO branches (key, country, city, country_de, city_de)
+    VALUES (${branchKey(country, city)}, ${country}, ${city}, ${countryDe}, ${cityDe})
+    ON CONFLICT (key) DO UPDATE SET active = 1 RETURNING *`);
+}
 export const hideBranch = (id) =>
   first(sql`UPDATE branches SET active = 0 WHERE id = ${id} AND active = 1 RETURNING id, country, city`);
 
@@ -67,8 +89,10 @@ export async function alreadyRegistered(studentId, country, city, date) {
     WHERE r.student_id = ${studentId} AND r.kind = 'new' AND (
       (r.status = 'pending' AND r.exam_date = ${date}) OR
       (r.status = 'approved' AND e.exam_date = ${date} AND e.status IN ('active', 'done')))`);
-  const key = branchKey(country, city);
-  return mine.some((m) => branchKey(m.country, m.city) === key);
+  const id = async (c, t) => (await findBranch(c, t))?.key ?? branchKey(c, t);
+  const key = await id(country, city);
+  for (const m of mine) if (await id(m.country, m.city) === key) return true;
+  return false;
 }
 export const pendingOf = (studentId) =>
   count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending' AND student_id = ${studentId}`);
@@ -127,12 +151,12 @@ export const studentRequests = (studentId) => db.all(sql`
 // ───────────── المواعيد ─────────────
 
 export const getExam = (id) => db.get(sql`
-  SELECT e.id, e.exam_date, e.status, b.country, b.city
+  SELECT e.id, e.exam_date, e.status, b.country, b.city, b.country_de, b.city_de
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
 export const changeableExams = (studentId, since) => db.all(sql`
-  SELECT DISTINCT e.id, e.exam_date, e.status, b.country, b.city
+  SELECT DISTINCT e.id, e.exam_date, e.status, b.country, b.city, b.country_de, b.city_de
   FROM requests r JOIN exams e ON e.id = r.exam_id JOIN branches b ON b.id = e.branch_id
   WHERE r.student_id = ${studentId} AND r.kind = 'new' AND r.status = 'approved'
     AND e.status = 'active' AND e.exam_date >= ${since} ORDER BY e.exam_date, e.id`);
@@ -185,16 +209,17 @@ export const cancelExam = (examId) => db.run(sql`UPDATE exams SET status = 'canc
 // ───────────── الإشعارات ─────────────
 
 /** الطلاب المتأثرون بتأجيل أو إلغاء، على دفعات مرتبة حسب الرقم. */
-export const affectedStudents = async ({ examId, oldExamId, except, cursor = 0, limit }) => (await db.all(sql`
-  SELECT DISTINCT student_id FROM requests
-  WHERE exam_id = ${examId} AND kind = 'new' AND status = 'approved'
-    AND (${oldExamId ?? null} IS NULL OR moved_from = ${oldExamId ?? null})
-    AND student_id <> ${except ?? 0} AND student_id > ${cursor}
-  ORDER BY student_id LIMIT ${limit}`)).map((r) => r.student_id);
+export const affectedStudents = ({ examId, oldExamId, except, cursor = 0, limit }) => db.all(sql`
+  SELECT DISTINCT s.tg_id, s.lang FROM requests r JOIN students s ON s.tg_id = r.student_id
+  WHERE r.exam_id = ${examId} AND r.kind = 'new' AND r.status = 'approved'
+    AND (${oldExamId ?? null} IS NULL OR r.moved_from = ${oldExamId ?? null})
+    AND s.tg_id <> ${except ?? 0} AND s.tg_id > ${cursor}
+  ORDER BY s.tg_id LIMIT ${limit}`);
 
 export const dueFollowups = (today, since, limit) => db.all(sql`
-  SELECT r.id, r.student_id, b.country, b.city, e.exam_date
+  SELECT r.id, r.student_id, s.lang, b.country, b.city, b.country_de, b.city_de, e.exam_date
   FROM requests r JOIN exams e ON e.id = r.exam_id JOIN branches b ON b.id = e.branch_id
+    JOIN students s ON s.tg_id = r.student_id
   WHERE r.kind = 'new' AND r.status = 'approved' AND r.followup_at IS NULL
     AND e.status IN ('active', 'done') AND e.exam_date < ${today} AND e.exam_date >= ${since}
   ORDER BY r.id LIMIT ${limit}`);

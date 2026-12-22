@@ -2,6 +2,7 @@
 import { api, kv, BotApiError } from 'sdk';
 import { CHANNEL, CHANNEL_LINK, DISCUSSION_LINK, WEBAPP_URL } from './config.js';
 import { fmtLong, relative } from './dates.js';
+import { textsFor, langOf } from './i18n.js';
 import { esc } from './texts.js';
 
 // ───────────── الأزرار ─────────────
@@ -42,26 +43,32 @@ export async function edit(u, text, reply_markup) {
 export const removeButtons = (u) =>
   api.editMessageReplyMarkup({ chat_id: u.id, message_id: u.messageId }).catch(() => {});
 
-export function examText(e) {
-  const place = `🏛 ${esc(e.country)} – ${esc(e.city)}`;
-  return e.exam_date ? `${place}\n📅 <b>${fmtLong(e.exam_date)}</b> (${relative(e.exam_date)})` : place;
+/** اسم الدولة والمدينة بلغة الشخص. إذا لم يُسجل الاسم الألماني يظهر العربي. */
+export const countryName = (e, lang) => (lang === 'de' && e.country_de) || e.country;
+export const cityName = (e, lang) => (lang === 'de' && e.city_de) || e.city;
+export function examText(e, lang = 'ar') {
+  const place = `🏛 ${esc(countryName(e, lang))} – ${esc(cityName(e, lang))}`;
+  return e.exam_date ? `${place}\n📅 <b>${fmtLong(e.exam_date, lang)}</b> (${relative(e.exam_date, lang)})` : place;
 }
 
 // ───────────── الأدمن ─────────────
 /** الأدمن هو مالك قناة JYRY GROUP. يُسجَّل تلقائياً عند أول /admin، فلا نحتاج كتابة رقمه في الكود. */
 export const getAdmin = () => kv.get('admin');
 export const channelButton = () => inline([link('📢 JYRY GROUP', CHANNEL_LINK)]);
-export async function contactAdmin(...rows) {
+export async function contactAdmin(student, ...rows) {
   const admin = await getAdmin();
-  return inline(...rows, admin?.username ? [link('✉️ تواصل مع الأدمن', `https://t.me/${admin.username}`)] : []);
+  return inline(...rows, admin?.username ? [link(textsFor(student).b.contactAdmin, `https://t.me/${admin.username}`)] : []);
 }
 export async function notifyAdmin(text, markup) {
   const admin = await getAdmin();
   return admin ? trySend(admin.id, text, markup) : false;
 }
 
-/** عنوان صندوق التاريخ، أو null. على Cloudflare تسجله صفحة /setup تلقائياً. */
-export const webappUrl = async () => WEBAPP_URL || kv.get('webapp_url');
+/** عنوان صندوق التاريخ بلغة الطالب، أو null. على Cloudflare تسجله صفحة /setup تلقائياً. */
+export async function webappUrl(student) {
+  const url = WEBAPP_URL || await kv.get('webapp_url');
+  return url && `${url}?lang=${langOf(student)}`;
+}
 
 // ───────────── الاشتراك ─────────────
 /** رابط قناة المناقشة خاص، لذلك نأخذ رقمها من القناة الرئيسية المرتبطة بها. */
@@ -97,9 +104,15 @@ export async function missingChannels(userId) {
 }
 
 // ───────────── نصوص الإدخال ─────────────
+const field = (p) => p.length >= 2 && p.length <= 50;
 /** "العراق - أربيل" أو "العراق | أربيل" ← [الدولة، المدينة] */
 export function parseBranch(s) {
   const parts = (/[|،,;/]/.test(s) ? s.split(/[|،,;/]/) : s.split(/\s+[-–—]\s*|\s*[-–—]\s+|^([^-–—]+)[-–—](?=[^-–—]+$)/))
     .filter(Boolean).map((p) => p.replace(/\s+/g, ' ').trim());
-  return parts.length === 2 && parts.every((p) => p.length >= 2 && p.length <= 50) ? parts : null;
+  return parts.length === 2 && parts.every(field) ? parts : null;
+}
+/** للأدمن: يقبل أيضاً "العراق | أربيل | Irak | Erbil" */
+export function parseBranchNames(s) {
+  const parts = s.split(/[|،,;]/).map((p) => p.replace(/\s+/g, ' ').trim());
+  return parts.length === 4 && parts.every(field) ? parts : parseBranch(s);
 }

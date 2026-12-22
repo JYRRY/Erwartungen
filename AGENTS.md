@@ -7,7 +7,9 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 
 ## This project: JYRY ERWARTUNGEN
 
-- All user-facing text is Arabic and lives in `tgcloud/lib/texts.js` (admin screens: `lib/admin.js`).
+- Student screens exist in Arabic (`tgcloud/lib/texts.js`, default) and German (`lib/texts.de.js`); both
+  files need the same keys, and code reads them through `u.t` / `textsFor(student)`. Admin screens are
+  Arabic only (`lib/admin.js`). The date box (`webapp/index.html`) takes `?lang=de`.
 - The repository is **public**: never commit tokens, student data or the admin's id. The admin is
   detected at runtime as the owner of the JYRY GROUP channel and stored in `kv`.
 - The DB has no transactions: order writes so a repeat is harmless and let one conditional
@@ -17,8 +19,9 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 - **Currently hosted on Cloudflare** (Telegram Serverless is waitlisted). `cloudflare/sdk.js` implements
   the part of `sdk` this bot uses on one SQLite Durable Object; `wrangler.jsonc` aliases `sdk` to it.
   Code in `tgcloud/` must keep working on both: if it needs another SDK feature, add it to the adapter.
-  Keep the cron in `wrangler.jsonc` equal to `tgcloud.jsonc`. New tables are created automatically on
-  Cloudflare, but a **new column on an existing table needs an explicit `ALTER TABLE`** there.
+  Keep the cron in `wrangler.jsonc` equal to `tgcloud.jsonc`. New tables and columns are added
+  automatically on Cloudflare (`migrate` in `cloudflare/worker.js`); a new column must be nullable or
+  have a constant default, and renames or type changes need a hand-written migration.
 - Every push to `main` deploys to Cloudflare. Run `npm test` and `npm run test:cloudflare` first.
 - Work directly on `main`; the owner does not want feature branches.
 

@@ -9,6 +9,7 @@ export const students = table('students', {
   username:  text('username'),
   firstName: text('first_name'),
   email:     text('email'),
+  lang:      text('lang'),                          // ar / de، فارغ = لم يختر بعد
   state:     text('state').notNull().default(''),   // الخطوة الحالية: email / branch / date / proof
   draftId:   integer('draft_id'),                   // الطلب الذي يعبئه الآن
   createdAt: createdAt(),
@@ -20,6 +21,8 @@ export const branches = table('branches', {
   key:     text('key').notNull().unique(),          // اسم موحد حتى لا يتكرر "أربيل" و"اربيل"
   country: text('country').notNull(),
   city:    text('city').notNull(),
+  countryDe: text('country_de'),                    // الاسم الألماني. إذا كان فارغاً يظهر الاسم العربي
+  cityDe:    text('city_de'),
   active:  integer('active').notNull().default(1),
 });
 

@@ -80,6 +80,7 @@ const inDays = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10
 async function register(id, size) {
   members.add(id);
   await say(id, '/start');
+  await press(id, 'lang:ar');
   await say(id, `u${id}@gmail.com`);
   if (/دولة<\/b> ستمتحن/.test(last(id))) await press(id, 'bx');
   await say(id, 'العراق - أربيل');
@@ -109,7 +110,7 @@ try {
   console.log(`ok - رحلة طالب كاملة مع ملف 9.9MB (${Date.now() - t}ms)`);
   await register(6, 1000);
   const box = calls.find((c) => c.reply_markup?.keyboard)?.reply_markup.keyboard[0][0];
-  assert.equal(box.web_app.url, `${BASE}/`);
+  assert.equal(box.web_app.url, `${BASE}/?lang=ar`);
   assert.ok(texts(1).some((x) => x.includes('طلب تسجيل موعد #1')));
   await press(1, 'ok:1');
   await press(1, 'ok:2');

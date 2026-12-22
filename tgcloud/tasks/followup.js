@@ -4,15 +4,14 @@ import { BATCH } from '../lib/config.js';
 import { addDays, today } from '../lib/dates.js';
 import { claimFollowup, dueFollowups, releaseFollowup } from '../lib/store.js';
 import { contactAdmin, examText, send } from '../lib/tg.js';
-import { T } from '../lib/texts.js';
+import { langOf, textsFor } from '../lib/i18n.js';
 
 export default async function () {
   const due = await dueFollowups(today(), addDays(today(), -14), BATCH);
-  const markup = await contactAdmin();
   for (const r of due) {
     if (!await claimFollowup(r.id)) continue;
     try {
-      await send(r.student_id, T.followup(examText(r)), markup);
+      await send(r.student_id, textsFor(r).followup(examText(r, langOf(r))), await contactAdmin(r));
     } catch (e) {
       const wait = e.parameters?.retry_after;
       if (wait) {

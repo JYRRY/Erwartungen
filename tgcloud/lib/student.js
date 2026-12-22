@@ -5,14 +5,14 @@ import { MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.j
 import { addDays, fmtLong, parseDate, today } from './dates.js';
 import { isPdf, sha256 } from './bytes.js';
 import { sendRequestCard } from './admin.js';
-import { esc, T } from './texts.js';
+import { LANGS, reasonFor } from './i18n.js';
+import { esc } from './texts.js';
 import {
-  btn, edit, examText, inline, missingChannels, notifyAdmin, parseBranch, REMOVE_KEYBOARD, removeButtons, send,
+  btn, cityName, countryName, edit, examText, inline, missingChannels, notifyAdmin, parseBranch, REMOVE_KEYBOARD, removeButtons, send,
   webappUrl,
 } from './tg.js';
 
 const PAGE = 20;
-const CANCEL = '❌ إلغاء';
 const answer = (u, text) =>
   api.answerCallbackQuery({ callback_query_id: u.callbackId, ...(text && { text, show_alert: true }) }).catch(() => {});
 
@@ -27,7 +27,7 @@ async function ready(u) {
   } catch (e) {
     const reason = e.description ?? e.message;
     console.error(`subscription check failed: ${reason}`);
-    await send(u.id, T.subscriptionBroken);
+    await send(u.id, u.t.subscriptionBroken);
     if (await kv.add(`alert:subscription:${today()}`, 1, { ttl: 172800 })) {
       await notifyAdmin('🚨 <b>لا أستطيع التحقق من الاشتراك</b>، والطلاب متوقفون الآن.\n\nتأكد أنني <b>مشرف (Admin)</b> ' +
         `في JYRY GROUP وفي JYRY DISKUSSION، ثم أرسل /setup\n\n<code>${esc(reason)}</code>`);
@@ -35,17 +35,17 @@ async function ready(u) {
     return false;
   }
   if (missing.length) {
-    await send(u.id, T.subscribe(s.first_name), inline(...missing, [btn('✅ اشتركت', 'sub')]));
+    await send(u.id, u.t.subscribe(s.first_name), inline(...missing, [btn(u.t.b.subscribed, 'sub')]));
     return false;
   }
   if (!s.email) {
     await db.setState(u.id, 'email');
-    await send(u.id, T.askEmail);
+    await send(u.id, u.t.askEmail);
     return false;
   }
   if (!s.username) {
-    await send(u.id, T.noUsername,
-      inline([btn('❓ ليس لديك يوزر خاص؟ اضغط هنا', 'uguide')], [btn('✅ أنشأت اليوزر', 'ucheck')]));
+    await send(u.id, u.t.noUsername,
+      inline([btn(u.t.b.noUsername, 'uguide')], [btn(u.t.b.usernameDone, 'ucheck')]));
     return false;
   }
   return true;
@@ -53,11 +53,11 @@ async function ready(u) {
 
 async function menu(u) {
   const draft = await db.getDraft(u.id);
-  await send(u.id, T.menu(u.student.first_name), inline(
-    draft ? [btn('▶️ متابعة الطلب غير المكتمل', 'resume')] : [],
-    [btn('➕ تسجيل موعد امتحان', 'new')],
-    [btn('🔄 المعهد أجّل أو ألغى موعدي', 'change')],
-    [btn('📋 مواعيدي', 'status'), btn('💡 لماذا تجربتي مهمة؟', 'why')],
+  await send(u.id, u.t.menu(u.student.first_name), inline(
+    draft ? [btn(u.t.b.resume, 'resume')] : [],
+    [btn(u.t.b.new, 'new')],
+    [btn(u.t.b.change, 'change')],
+    [btn(u.t.b.status, 'status'), btn(u.t.b.why, 'why')],
   ));
 }
 
@@ -66,59 +66,62 @@ async function menu(u) {
 /** إذا كان التسجيل ناقصاً يطلب الخطوة الناقصة، وإلا يبدأ موعداً جديداً مباشرة. */
 async function startNew(u) {
   if (!await ready(u)) return;
-  if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, T.tooManyPending);
+  if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, u.t.tooManyPending);
   await db.createDraft(u.id, 'new');
   await askCountry(u);
 }
 
-function pager(items, page, prefix, back) {
+function pager(u, items, page, prefix, back) {
+  items = items.toSorted((a, b) => (a.text < b.text ? -1 : 1));
   const shown = items.slice(page * PAGE, (page + 1) * PAGE);
   const rows = [];
   for (let i = 0; i < shown.length; i += 2) rows.push(shown.slice(i, i + 2));
   rows.push([
-    ...(page > 0 ? [btn('◀️ السابق', `${prefix}:${page - 1}`)] : []),
-    ...((page + 1) * PAGE < items.length ? [btn('التالي ▶️', `${prefix}:${page + 1}`)] : []),
+    ...(page > 0 ? [btn(u.t.b.prev, `${prefix}:${page - 1}`)] : []),
+    ...((page + 1) * PAGE < items.length ? [btn(u.t.b.next, `${prefix}:${page + 1}`)] : []),
   ]);
-  rows.push([btn('✍️ فرعي غير موجود في القائمة', 'bx')], back ? [btn('↩️ رجوع إلى الدول', back)] : []);
+  rows.push([btn(u.t.b.otherBranch, 'bx')], back ? [btn(u.t.b.backToCountries, back)] : []);
   return inline(...rows);
 }
 
 async function askCountry(u, page = 0, show = send) {
   const byCountry = new Map((await db.branches()).map((b) => [b.country, b]));
   if (!byCountry.size) return askBranchText(u);
-  const items = [...byCountry.values()].map((b) => btn(b.country, `c:${b.id}:0`));
-  await show(show === send ? u.id : u, T.pickCountry, pager(items, page, 'cp'));
+  const items = [...byCountry.values()].map((b) => btn(countryName(b, u.lang), `c:${b.id}:0`));
+  await show(show === send ? u.id : u, u.t.pickCountry, pager(u, items, page, 'cp'));
 }
 
 async function askCity(u, branchId, page) {
   const picked = await db.getBranch(branchId);
-  if (!picked) return send(u.id, T.expired);
+  if (!picked) return send(u.id, u.t.expired);
   const cities = (await db.branches()).filter((b) => b.country === picked.country);
-  await edit(u, T.pickCity(picked.country),
-    pager(cities.map((b) => btn(b.city, `b:${b.id}`)), page, `c:${branchId}`, 'cp:0'));
+  await edit(u, u.t.pickCity(countryName(picked, u.lang)),
+    pager(u, cities.map((b) => btn(cityName(b, u.lang), `b:${b.id}`)), page, `c:${branchId}`, 'cp:0'));
 }
 
 async function askBranchText(u) {
   await db.setState(u.id, 'branch');
-  await send(u.id, T.typeBranch);
+  await send(u.id, u.t.typeBranch);
 }
 
 async function chooseBranch(u, country, city) {
+  const known = await db.findBranch(country, city);
+  if (known) ({ country, city } = known);
   const draft = await db.getDraft(u.id);
-  if (draft?.kind !== 'new') return send(u.id, T.expired);
+  if (draft?.kind !== 'new') return send(u.id, u.t.expired);
   await db.setDraftBranch(draft.id, country, city);
-  await askDate(u, 'new', `🏛 ${esc(country)} – ${esc(city)}\n\n`);
+  await askDate(u, 'new', `${examText(known ?? { country, city }, u.lang)}\n\n`);
 }
 
 // ───────────── التاريخ ─────────────
 
 async function askDate(u, kind, prefix = '') {
   await db.setState(u.id, 'date');
-  const url = await webappUrl();
-  await send(u.id, prefix + T.askDate(kind === 'new', !!url), {
+  const url = await webappUrl(u.student);
+  await send(u.id, prefix + u.t.askDate(kind === 'new', !!url), {
     keyboard: [
-      ...(url ? [[{ text: '📅 افتح صندوق التاريخ', web_app: { url } }]] : []),
-      [{ text: CANCEL }],
+      ...(url ? [[{ text: u.t.b.openDate, web_app: { url } }]] : []),
+      [{ text: u.t.b.cancel }],
     ],
     resize_keyboard: true,
     is_persistent: true,
@@ -127,18 +130,18 @@ async function askDate(u, kind, prefix = '') {
 
 async function onDate(u, input) {
   const draft = await db.getDraft(u.id);
-  if (!draft?.city || draft.kind === 'cancel') return send(u.id, T.expired);
+  if (!draft?.city || draft.kind === 'cancel') return send(u.id, u.t.expired);
   const date = parseDate(input);
-  if (!date) return send(u.id, T.badDate);
-  if (date < today()) return send(u.id, T.pastDate);
-  if (date > addDays(today(), MAX_DAYS_AHEAD)) return send(u.id, T.farDate);
-  if (draft.kind === 'postpone' && (await db.getExam(draft.exam_id)).exam_date === date) return send(u.id, T.sameDate);
+  if (!date) return send(u.id, u.t.badDate);
+  if (date < today()) return send(u.id, u.t.pastDate);
+  if (date > addDays(today(), MAX_DAYS_AHEAD)) return send(u.id, u.t.farDate);
+  if (draft.kind === 'postpone' && (await db.getExam(draft.exam_id)).exam_date === date) return send(u.id, u.t.sameDate);
   if (draft.kind === 'new' && await db.alreadyRegistered(u.id, draft.country, draft.city, date)) {
     await db.discardDraft(u.id);
-    return send(u.id, T.duplicate, REMOVE_KEYBOARD);
+    return send(u.id, u.t.duplicate, REMOVE_KEYBOARD);
   }
   await db.setDraftDate(draft.id, date);
-  await send(u.id, T.dateSaved(fmtLong(date)), REMOVE_KEYBOARD);
+  await send(u.id, u.t.dateSaved(fmtLong(date, u.lang)), REMOVE_KEYBOARD);
   await askProof(u, draft.kind);
 }
 
@@ -146,66 +149,66 @@ async function onDate(u, input) {
 
 async function askProof(u, kind) {
   await db.setState(u.id, 'proof');
-  await send(u.id, kind === 'new' ? T.askProofNew : T.askProofChange);
+  await send(u.id, kind === 'new' ? u.t.askProofNew : u.t.askProofChange);
 }
 
-const proofButtons = () =>
-  inline([btn('✅ إرسال للأدمن', 'submit')], [btn('✏️ البدء من جديد', 'new'), btn(CANCEL, 'discard')]);
+const proofButtons = (u) =>
+  inline([btn(u.t.b.submit, 'submit')], [btn(u.t.b.restart, 'new'), btn(u.t.b.cancel, 'discard')]);
 
 async function onFile(u, message) {
   const draft = u.student.state === 'proof' ? await db.getDraft(u.id) : null;
-  if (!draft) return send(u.id, T.fallback);
+  if (!draft) return send(u.id, u.t.fallback);
 
   const doc = message.document;
   const photo = message.photo?.at(-1);
   const pdf = !!doc && (doc.mime_type === 'application/pdf' || /\.pdf$/i.test(doc.file_name ?? ''));
   const image = !!photo || !!doc?.mime_type?.startsWith('image/');
-  if (!pdf && draft.kind === 'new') return send(u.id, T.needPdf);
-  if (!pdf && !image) return send(u.id, T.needPdfOrPhoto);
+  if (!pdf && draft.kind === 'new') return send(u.id, u.t.needPdf);
+  if (!pdf && !image) return send(u.id, u.t.needPdfOrPhoto);
   const file = doc ?? photo;
-  if ((file.file_size ?? 0) > MAX_FILE_MB * 1024 * 1024) return send(u.id, T.tooBig);
+  if ((file.file_size ?? 0) > MAX_FILE_MB * 1024 * 1024) return send(u.id, u.t.tooBig);
   const existing = await db.proofsOf(draft.id);
-  if (existing.length >= MAX_PROOFS) return send(u.id, T.tooManyProofs, proofButtons());
+  if (existing.length >= MAX_PROOFS) return send(u.id, u.t.tooManyProofs, proofButtons(u));
 
   let bytes;
   try {
     bytes = await api.getFileContent(file.file_id);
   } catch (e) {
     console.error(`proof download failed: ${e.description ?? e.message}`);
-    return send(u.id, T.downloadFailed);
+    return send(u.id, u.t.downloadFailed);
   }
-  if (pdf && !isPdf(bytes)) return send(u.id, T.brokenPdf);
+  if (pdf && !isPdf(bytes)) return send(u.id, u.t.brokenPdf);
   const hash = sha256(bytes);
-  if (existing.some((p) => p.sha256 === hash)) return send(u.id, T.duplicateFile, proofButtons());
+  if (existing.some((p) => p.sha256 === hash)) return send(u.id, u.t.duplicateFile, proofButtons(u));
 
   const name = [...(doc?.file_name ?? 'screenshot.jpg').normalize('NFC')].slice(0, 120).join('');
   await db.addProof({
     requestId: draft.id, kind: photo ? 'photo' : 'document', fileId: file.file_id, fileName: name, sha256: hash,
   });
-  await send(u.id, T.review(name, await summary(draft)), proofButtons());
+  await send(u.id, u.t.review(name, await summary(u, draft)), proofButtons(u));
 }
 
-async function summary(r) {
-  if (r.kind === 'new') return examText(r);
-  const exam = examText(await db.getExam(r.exam_id));
+async function summary(u, r) {
+  if (r.kind === 'new') return examText((await db.withNames([r]))[0], u.lang);
+  const exam = examText(await db.getExam(r.exam_id), u.lang);
   return r.kind === 'cancel'
-    ? `🚫 إلغاء من المعهد\n${exam}`
-    : `🔄 تأجيل من المعهد\n${exam}\n➡️ الجديد: <b>${fmtLong(r.exam_date)}</b>`;
+    ? `${u.t.summaryCancel}\n${exam}`
+    : `${u.t.summaryPostpone}\n${exam}\n${u.t.summaryNewDate(fmtLong(r.exam_date, u.lang))}`;
 }
 
 async function submit(u) {
   const draft = await db.getDraft(u.id);
-  if (!draft) return send(u.id, T.expired);
+  if (!draft) return send(u.id, u.t.expired);
   if (!isComplete(draft)) return resume(u, draft);
-  if (!(await db.proofsOf(draft.id)).length) return send(u.id, T.sendProofFirst);
+  if (!(await db.proofsOf(draft.id)).length) return send(u.id, u.t.sendProofFirst);
   if (!await ready(u)) return;
   const request = await db.submitDraft(u.id, draft.id);
   if (!request) return;                                    // ضغطة مكررة
   await removeButtons(u);
   if (request.kind === 'new') {
-    await send(u.id, T.submitted);
-    await send(u.id, T.experience, inline([btn('💡 لماذا نفعل هذا؟', 'why')]));
-  } else await send(u.id, T.submittedChange);
+    await send(u.id, u.t.submitted);
+    await send(u.id, u.t.experience, inline([btn(u.t.b.whyThis, 'why')]));
+  } else await send(u.id, u.t.submittedChange);
   // الطلب محفوظ الآن. أي فشل في الإرسال للأدمن لا يضيعه: يبقى في /pending والتذكير اليومي
   try {
     await sendRequestCard(request);
@@ -217,7 +220,7 @@ async function submit(u) {
 const isComplete = (d) => !!d.city && (d.kind === 'cancel' || !!d.exam_date);
 
 async function resume(u, draft) {
-  if (!draft) return send(u.id, T.expired);
+  if (!draft) return send(u.id, u.t.expired);
   if (!draft.city) return askCountry(u);
   if (!isComplete(draft)) return askDate(u, draft.kind);
   await askProof(u, draft.kind);
@@ -231,55 +234,83 @@ const changeable = (u) => db.changeableExams(u.id, addDays(today(), -7));
 async function startChange(u) {
   if (!await ready(u)) return;
   const exams = await changeable(u);
-  if (!exams.length) return send(u.id, T.noChangeable);
-  await send(u.id, T.pickExam, inline(...exams.map((e) => [btn(`${e.city} – ${fmtLong(e.exam_date)}`, `ch:${e.id}`)])));
+  if (!exams.length) return send(u.id, u.t.noChangeable);
+  await send(u.id, u.t.pickExam, inline(...exams.map((e) => [btn(`${cityName(e, u.lang)} – ${fmtLong(e.exam_date, u.lang)}`, `ch:${e.id}`)])));
 }
 
 async function pickChange(u, examId) {
   const exam = (await changeable(u)).find((e) => e.id === examId);
-  if (!exam) return send(u.id, T.expired);
-  await send(u.id, T.pickChange(examText(exam)),
-    inline([btn('📅 تأجيل إلى تاريخ جديد', `chp:${examId}`)], [btn('🚫 إلغاء الموعد', `chc:${examId}`)]));
+  if (!exam) return send(u.id, u.t.expired);
+  await send(u.id, u.t.pickChange(examText(exam, u.lang)),
+    inline([btn(u.t.b.postpone, `chp:${examId}`)], [btn(u.t.b.cancelExam, `chc:${examId}`)]));
 }
 
 async function beginChange(u, kind, examId) {
   const exam = (await changeable(u)).find((e) => e.id === examId);
-  if (!exam) return send(u.id, T.expired);
-  if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, T.tooManyPending);
+  if (!exam) return send(u.id, u.t.expired);
+  if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, u.t.tooManyPending);
   await db.createDraft(u.id, kind, exam);
-  if (kind === 'postpone') await askDate(u, kind, `${examText(exam)}\n\n`);
+  if (kind === 'postpone') await askDate(u, kind, `${examText(exam, u.lang)}\n\n`);
   else await askProof(u, kind);
 }
 
 async function status(u) {
-  const list = await db.studentRequests(u.id);
-  if (!list.length) return send(u.id, T.noAppointments);
+  const list = await db.withNames(await db.studentRequests(u.id));
+  if (!list.length) return send(u.id, u.t.noAppointments);
   const label = (r) => {
-    if (r.status === 'pending') return '⏳ بانتظار تأكيد الأدمن';
-    if (r.status === 'rejected') return `❌ مرفوض: ${esc(r.reject_reason)}`;
-    return { cancelled: '🚫 ألغاه المعهد', done: '🏁 انتهى' }[r.exam_status] ?? '✅ مؤكد';
+    if (r.status === 'pending') return u.t.statusPending;
+    if (r.status === 'rejected') return u.t.statusRejected(reasonFor(u.student, r.reject_reason));
+    return { cancelled: u.t.statusCancelled, done: u.t.statusDone }[r.exam_status] ?? u.t.statusConfirmed;
   };
-  await send(u.id, '📋 <b>مواعيدك</b>\n\n' +
-    list.map((r) => `${examText({ ...r, exam_date: r.real_date })}\n${label(r)}`).join('\n\n'));
+  await send(u.id, `${u.t.statusTitle}\n\n${
+    list.map((r) => `${examText({ ...r, exam_date: r.real_date }, u.lang)}\n${label(r)}`).join('\n\n')}`);
 }
 
-const why = (u) => send(u.id, T.why);
+const why = (u) => send(u.id, u.t.why);
 async function discard(u) {
   await db.discardDraft(u.id);
-  await send(u.id, T.cancelled, REMOVE_KEYBOARD);
+  await send(u.id, u.t.cancelled, REMOVE_KEYBOARD);
+}
+
+// ───────────── اللغة ─────────────
+
+const pickLanguage = (u) => send(u.id, '🌐 اختر لغة البوت\nWähle deine Sprache',
+  inline([btn('العربية', 'lang:ar'), btn('Deutsch', 'lang:de')]));
+
+/** يحفظ اللغة ثم يكمل الطالب من نفس مكانه. */
+async function setLanguage(u, lang) {
+  if (!Object.hasOwn(LANGS, lang)) return;
+  await db.setLang(u.id, lang);
+  Object.assign(u, { lang, t: LANGS[lang], student: { ...u.student, lang } });
+  await send(u.id, u.t.languageSet, REMOVE_KEYBOARD);
+  // قائمة الأوامر (/) بلغة الطالب. قائمة الأدمن لا تتغير.
+  if (!u.isAdmin) {
+    await api.setMyCommands({
+      commands: u.t.commands.map(([command, description]) => ({ command, description })),
+      scope: { type: 'chat', chat_id: u.id },
+    }).catch((e) => console.warn(`setMyCommands failed: ${e.description ?? e.message}`));
+  }
+  const draft = await db.getDraft(u.id);
+  if (!await ready(u)) return;
+  await (draft ? resume(u, draft) : menu(u));
 }
 
 // ───────────── التوجيه ─────────────
 
 const COMMANDS = {
-  start: async (u) => { if (await ready(u)) await menu(u); },
+  start: async (u) => {
+    if (!u.student.lang) return pickLanguage(u);
+    if (await ready(u)) await menu(u);
+  },
+  arabic: (u) => setLanguage(u, 'ar'),
+  deutsch: (u) => setLanguage(u, 'de'),
   termin: startNew,
   change: startChange,
   status,
   warum: why,
   email: async (u) => {
     await db.setState(u.id, 'email');
-    await send(u.id, T.askEmail);
+    await send(u.id, u.t.askEmail);
   },
 };
 
@@ -287,34 +318,34 @@ export async function studentMessage(u, message) {
   if (message.web_app_data) return onDate(u, message.web_app_data.data);
   if (message.document || message.photo) return onFile(u, message);
   const text = message.text?.trim();
-  if (!text) return send(u.id, T.fallback);
+  if (!text) return send(u.id, u.t.fallback);
   const command = /^\/([a-z]+)/.exec(text)?.[1];
-  if (command) return (COMMANDS[command] ?? (() => send(u.id, T.fallback)))(u);
-  if (text === CANCEL) return discard(u);
+  if (command) return (COMMANDS[command] ?? (() => send(u.id, u.t.fallback)))(u);
+  if (Object.values(LANGS).some((t) => t.b.cancel === text)) return discard(u);
 
   switch (u.student.state) {
     case 'email': return onEmail(u, text.toLowerCase());
     case 'branch': {
       const b = parseBranch(text);
-      return b ? chooseBranch(u, ...b) : send(u.id, T.badBranch);
+      return b ? chooseBranch(u, ...b) : send(u.id, u.t.badBranch);
     }
     case 'date': return onDate(u, text);
     case 'proof': {
       const draft = await db.getDraft(u.id);
-      return send(u.id, draft?.kind === 'new' ? T.needPdf : T.needPdfOrPhoto);
+      return send(u.id, draft?.kind === 'new' ? u.t.needPdf : u.t.needPdfOrPhoto);
     }
-    default: return send(u.id, T.fallback);
+    default: return send(u.id, u.t.fallback);
   }
 }
 
 async function onEmail(u, email) {
   if (!/^[a-z0-9](?:[a-z0-9.+]{0,62}[a-z0-9])?@gmail\.com$/.test(email) || email.includes('..')) {
-    return send(u.id, T.badEmail);
+    return send(u.id, u.t.badEmail);
   }
   const first = !u.student.email;
   await db.setEmail(u.id, email);
   u.student.email = email;
-  await send(u.id, T.emailSaved(email));
+  await send(u.id, u.t.emailSaved(email));
   const draft = await db.getDraft(u.id);
   if (draft) await resume(u, draft);
   else if (first) await startNew(u);
@@ -324,14 +355,14 @@ export async function studentCallback(u, data) {
   // هذان الزران قد يجيبان بنافذة منبثقة، لذلك يردان بنفسيهما
   if (data === 'sub') {
     const missing = await missingChannels(u.id).catch(() => []);
-    if (missing.length) return answer(u, T.notSubscribed);
+    if (missing.length) return answer(u, u.t.notSubscribed);
     await answer(u);
     return u.student.email && u.student.username ? COMMANDS.start(u) : startNew(u);
   }
   if (data === 'ucheck') {
-    if (!u.student.username) return answer(u, T.usernameStillMissing);
+    if (!u.student.username) return answer(u, u.t.usernameStillMissing);
     await answer(u);
-    await send(u.id, T.usernameSaved(u.student.username));
+    await send(u.id, u.t.usernameSaved(u.student.username));
     const draft = await db.getDraft(u.id);
     if (!draft) return startNew(u);
     return await ready(u) ? resume(u, draft) : undefined;
@@ -341,7 +372,8 @@ export async function studentCallback(u, data) {
   const [action, a, b] = data.split(':');
   const id = Number(a);
   switch (action) {
-    case 'uguide': return send(u.id, T.usernameGuide, inline([btn('✅ أنشأت اليوزر', 'ucheck')]));
+    case 'lang': return setLanguage(u, a);
+    case 'uguide': return send(u.id, u.t.usernameGuide, inline([btn(u.t.b.usernameDone, 'ucheck')]));
     case 'new': return startNew(u);
     case 'change': return startChange(u);
     case 'status': return status(u);
@@ -351,10 +383,10 @@ export async function studentCallback(u, data) {
     case 'discard': return discard(u);
     case 'cp': return askCountry(u, id, edit);
     case 'c': return askCity(u, id, Number(b));
-    case 'bx': return (await db.getDraft(u.id))?.kind === 'new' ? askBranchText(u) : send(u.id, T.expired);
+    case 'bx': return (await db.getDraft(u.id))?.kind === 'new' ? askBranchText(u) : send(u.id, u.t.expired);
     case 'b': {
       const branch = await db.getBranch(id);
-      return branch ? chooseBranch(u, branch.country, branch.city) : send(u.id, T.expired);
+      return branch ? chooseBranch(u, branch.country, branch.city) : send(u.id, u.t.expired);
     }
     case 'ch': return pickChange(u, id);
     case 'chp': return beginChange(u, 'postpone', id);

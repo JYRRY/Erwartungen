@@ -22,11 +22,20 @@ function same(a, b) {
   return x.length === y.length && crypto.subtle.timingSafeEqual(x, y);
 }
 
+/** ينشئ الجدول إذا لم يكن موجوداً، ويضيف أي عمود جديد إلى جدول قديم دون لمس بياناته. */
+function migrate(sql, table) {
+  const [create, ...indexes] = table.ddl;
+  sql.exec(create);
+  const existing = new Set(sql.exec(`SELECT name FROM pragma_table_info('${table.name}')`).toArray().map((c) => c.name));
+  for (const c of table.columns) if (!existing.has(c.name)) sql.exec(`ALTER TABLE ${table.name} ADD COLUMN ${c.ddl}`);
+  for (const ddl of indexes) sql.exec(ddl);
+}
+
 export class BotObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     init(ctx, env);
-    for (const t of Object.values(schema)) for (const ddl of t.ddl) ctx.storage.sql.exec(ddl);
+    for (const t of Object.values(schema)) migrate(ctx.storage.sql, t);
   }
 
   async update(update) {
