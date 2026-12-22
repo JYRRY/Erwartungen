@@ -7,7 +7,7 @@ import { LANGS, langOf, reasonFor, textsFor } from './i18n.js';
 import { ADMIN_HELP, ar, esc } from './texts.js';
 import {
   btn, channelButton, contactAdmin, discussionId, edit, examText, getAdmin, inline, link, parseBranch,
-  parseBranchNames, removeButtons, send, trySend, webappUrl,
+  parseBranchNames, removeButtons, send, sendFile, trySend, webappUrl,
 } from './tg.js';
 import { buildXlsx } from './xlsx.js';
 
@@ -18,7 +18,7 @@ const TITLES = { new: '📥 طلب تسجيل موعد', postpone: '🔄 طلب 
 const EXPECTED_NAME = /buchungsbest(ä|ae|a)tigung|pr(ü|ue|u)fungseinladung/i;
 
 const decideButtons = (id, username) => inline(
-  [btn('✅ تأكيد', `ok:${id}`), btn('❌ رفض', `no:${id}`)],
+  [btn('✅ تأكيد', `ok:${id}`, 'success'), btn('❌ رفض', `no:${id}`, 'danger')],
   username ? [link('✉️ مراسلة الطالب', `https://t.me/${username}`)] : [],
 );
 
@@ -53,8 +53,8 @@ export async function sendRequestCard(r) {
   for (const [i, p] of proofs.entries()) {
     const caption = `📎 دليل ${i + 1}/${proofs.length} – طلب ${num(r.id)}`;
     try {
-      if (p.kind === 'photo') await api.sendPhoto({ chat_id: admin.id, photo: p.file_id, caption });
-      else await api.sendDocument({ chat_id: admin.id, document: p.file_id, caption });
+      if (p.kind === 'photo') await sendFile('sendPhoto', { chat_id: admin.id, photo: p.file_id }, caption);
+      else await sendFile('sendDocument', { chat_id: admin.id, document: p.file_id }, caption);
     } catch (e) {
       failed++;
       console.error(`proof ${p.id} failed: ${e.description ?? e.message}`);
@@ -161,16 +161,16 @@ async function panel(u) {
   const soon = queue.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS)).length;
   await send(u.id,
     `🛠 <b>لوحة التحكم – JYRY ERWARTUNGEN</b>\n${LINE}\n` +
-    `📥 طلبات بانتظار تأكيدك: <b>${await db.pendingCount()}</b>\n🗓 مواعيد قادمة: <b>${queue.length - past}</b>\n` +
+    `📥 طلبات تسجيل بانتظارك: <b>${await db.pendingCount(false)}</b>\n🔄 طلبات تأجيل/إلغاء بانتظارك: <b>${await db.pendingCount(true)}</b>\n🗓 مواعيد قادمة: <b>${queue.length - past}</b>\n` +
     `🟢 مؤكدة: <b>${confirmed}</b>  ⚪ غير مؤكدة: <b>${queue.length - confirmed}</b>\n` +
     `🔎 استفسارات جديدة: <b>${await newInquiries()}</b>\n` +
     `🔥 خلال ${REMIND_DAYS} أيام: <b>${soon}</b>\n📝 انتهى امتحانها ولم تُغلق: <b>${past}</b>\n${LINE}\n` +
     (queue[0] ? `⏭ <b>المستحق الآن:</b>\n${examText(queue[0])}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
     inline(
-      [btn('⏭ الموعد المستحق', 'a:next'), btn('📥 الطلبات', 'a:pending')],
-      [btn('🗓 كل المواعيد', 'a:queue'), btn('📊 ملف Excel', 'a:export')],
+      [btn('📥 طلبات التسجيل', 'a:pending'), btn('🔄 طلبات التغيير', 'a:changes')],
+      [btn('⏭ الموعد المستحق', 'a:next'), btn('🗓 كل المواعيد', 'a:queue')],
       [btn('🔎 استفسارات الطلاب', 'a:inquiries'), btn('🏛 الفروع', 'a:branches')],
-      [btn('❔ الأوامر', 'a:help')],
+      [btn('📊 ملف Excel', 'a:export'), btn('❔ الأوامر', 'a:help')],
     ));
 }
 
@@ -219,7 +219,7 @@ async function askExam(u, id, remove) {
     ? (n ? `طلبات ${n} من الطلاب ستعود إلى /pending لتقرر من جديد. لن يصلهم أي إشعار الآن.` : 'لا يوجد طلاب مؤكدون لهذا الموعد.')
     : (n ? `سيصل إشعار الإلغاء إلى ${n} من الطلاب.` : 'لا يوجد طلاب لإشعارهم.');
   await send(u.id, `${remove ? '🗑 <b>حذف هذا الموعد نهائياً؟</b>' : '🚫 <b>المعهد ألغى هذا الموعد؟</b>'}\n\n${examText(e)}\n\n${effect}`,
-    inline([btn(remove ? '🗑 نعم، احذف' : '🚫 نعم، ألغِ', `${remove ? 'xxy' : 'xdy'}:${id}`), btn('↩️ لا', 'xn')]));
+    inline([btn(remove ? '🗑 نعم، احذف' : '🚫 نعم، ألغِ', `${remove ? 'xxy' : 'xdy'}:${id}`, 'danger'), btn('↩️ لا', 'xn')]));
 }
 async function dropExam(u, id) {
   const e = await activeExam(u, id);
@@ -245,12 +245,15 @@ async function done(u, id) {
   await next(u, `✅ <b>انتهى:</b> ${esc(exam.country)} – ${esc(exam.city)}، ${fmt(exam.exam_date)}\n\n`, target);
 }
 
-async function pending(u) {
-  const total = await db.pendingCount();
-  if (!total) return send(u.id, '✅ لا توجد طلبات بانتظارك.');
-  await tasks.enqueue('card', { ids: (await db.pendingRequests(5)).map((r) => r.id) });
-  if (total > 5) await send(u.id, `يوجد ${total - 5} طلبات أخرى. بعد معالجة هذه أرسل /pending`);
+/** طلبات التسجيل وطلبات التأجيل/الإلغاء في قائمتين منفصلتين. */
+async function showPending(u, changes) {
+  const total = await db.pendingCount(changes);
+  if (!total) return send(u.id, changes ? '✅ لا توجد طلبات تأجيل أو إلغاء بانتظارك.' : '✅ لا توجد طلبات تسجيل بانتظارك.');
+  await tasks.enqueue('card', { ids: (await db.pendingRequests(changes, 5)).map((r) => r.id) });
+  if (total > 5) await send(u.id, `يوجد ${total - 5} طلبات أخرى. بعد معالجة هذه أرسل ${changes ? '/changes' : '/pending'}`);
 }
+const pending = (u) => showPending(u, false);
+const changes = (u) => showPending(u, true);
 
 /** يقسم القوائم الطويلة لأن حد رسالة تيليجرام 4096 حرفاً. */
 async function sendLong(chatId, lines) {
@@ -328,16 +331,21 @@ async function exportXlsx(u) {
   const date = (d) => (d ? fmt(d) : '');
   const kind = { new: 'تسجيل', postpone: 'تأجيل', cancel: 'إلغاء' };
   const status = { pending: 'قيد المراجعة', approved: 'مؤكد', rejected: 'مرفوض' };
-  const bytes = buildXlsx([
+  const [created, changed] = [[], []];
+  for (const r of await db.exportRequests()) (r.kind === 'new' ? created : changed).push(r);
+  const requestSheet = (name, list) => (
     {
-      name: 'الطلبات',
+      name,
       header: ['رقم', 'النوع', 'الحالة', 'الاسم', 'اليوزر', 'البريد', 'Telegram ID', 'الدولة', 'الفرع', 'التاريخ المطلوب',
         'التاريخ الحالي', 'حالة الموعد', 'عدد الأدلة', 'وقت الإرسال', 'وقت القرار', 'سبب الرفض'],
-      rows: (await db.exportRequests()).map((r) => [r.id, kind[r.kind], status[r.status], r.first_name,
+      rows: list.map((r) => [r.id, kind[r.kind], status[r.status], r.first_name,
         r.username && `@${r.username}`, r.email, String(r.student_id), r.real_country, r.real_city, date(r.exam_date),
         date(r.current_exam_date), STATUS[r.exam_status], r.proofs, fmtTime(r.submitted_at), fmtTime(r.decided_at),
         r.reject_reason]),
-    },
+    });
+  const bytes = buildXlsx([
+    requestSheet('طلبات التسجيل', created),
+    requestSheet('طلبات التغيير', changed),
     {
       name: 'المواعيد',
       header: ['رقم', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
@@ -385,7 +393,8 @@ const ADMIN_COMMANDS = [
   ['admin', '🛠 لوحة التحكم'],
   ['next', '⏭ الموعد المستحق الآن'],
   ['done', '✅ انتهى الموعد، أرني القادم'],
-  ['pending', '📥 طلبات بانتظار التأكيد'],
+  ['pending', '📥 طلبات تسجيل المواعيد'],
+  ['changes', '🔄 طلبات التأجيل والإلغاء'],
   ['queue', '🗓 كل المواعيد'],
   ['inquiries', '🔎 استفسارات الطلاب'],
   ['add', '➕ إضافة مواعيد'],
@@ -444,6 +453,7 @@ const COMMANDS = {
   setup,
   next: (u) => next(u),
   pending,
+  changes,
   queue,
   inquiries,
   branches,
@@ -477,7 +487,7 @@ const COMMANDS = {
   exam: (u, arg) => (/^\d{1,9}$/.test(arg) ? showExam(u, Number(arg)) : send(u.id, 'اكتب رقم الموعد من /queue، مثال: <code>/exam 12</code>')),
   drop: (u, arg) => dropExam(u, Number(arg || NaN)),
 };
-const VIEWS = { next: COMMANDS.next, pending, queue, inquiries, export: exportXlsx, branches, help: COMMANDS.help };
+const VIEWS = { next: COMMANDS.next, pending, changes, queue, inquiries, export: exportXlsx, branches, help: COMMANDS.help };
 
 /** يعيد false إذا لم يكن أمراً للأدمن، فيكمل كطالب عادي (للتجربة). */
 export async function adminMessage(u, text) {

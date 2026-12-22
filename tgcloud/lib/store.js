@@ -99,7 +99,9 @@ export async function alreadyRegistered(studentId, country, city, date) {
 }
 export const pendingOf = (studentId) =>
   count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending' AND student_id = ${studentId}`);
-export const pendingCount = () => count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending'`);
+/** changes = false: طلبات تسجيل موعد، true: طلبات التأجيل والإلغاء. */
+export const pendingCount = (changes) =>
+  count(sql`SELECT count(*) AS n FROM requests WHERE status = 'pending' AND (kind <> 'new') = ${changes}`);
 
 /** مسودة ← قيد المراجعة. يعيد null إذا ضُغط الزر مرتين. */
 export async function submitDraft(studentId, draftId) {
@@ -124,8 +126,8 @@ export const duplicateProofs = async (r) => (await db.all(sql`
 // ───────────── الطلبات ─────────────
 
 export const getRequest = (id) => db.get(sql`SELECT * FROM requests WHERE id = ${id}`);
-export const pendingRequests = (limit) =>
-  db.all(sql`SELECT * FROM requests WHERE status = 'pending' ORDER BY submitted_at, id LIMIT ${limit}`);
+export const pendingRequests = (changes, limit) => db.all(sql`
+  SELECT * FROM requests WHERE status = 'pending' AND (kind <> 'new') = ${changes} ORDER BY submitted_at, id LIMIT ${limit}`);
 export const rejectRequest = (id, reason) => first(sql`
   UPDATE requests SET status = 'rejected', reject_reason = ${reason}, decided_at = unixepoch()
   WHERE id = ${id} AND status = 'pending' RETURNING *`);
@@ -149,7 +151,9 @@ export async function approveRequest(id) {
 }
 
 export const studentRequests = (studentId) => db.all(sql`
-  SELECT r.*, e.status AS exam_status, COALESCE(e.exam_date, r.exam_date) AS real_date
+  SELECT r.*, e.status AS exam_status, COALESCE(e.exam_date, r.exam_date) AS real_date,
+    (SELECT max(x.exam_date) FROM exams x
+      WHERE x.branch_id = e.branch_id AND x.status = 'active' AND x.exam_date < e.exam_date) AS previous_date
   FROM requests r LEFT JOIN exams e ON e.id = r.exam_id
   WHERE r.student_id = ${studentId} AND r.kind = 'new' AND r.status <> 'draft' ORDER BY r.id DESC LIMIT 15`);
 
@@ -262,9 +266,9 @@ export const addInquiry = (studentId, branchId, date) => db.run(sql`
   ON CONFLICT (student_id, branch_id, exam_date) DO UPDATE SET times = times + 1, last_at = unixepoch()`);
 export const hasInquired = async (studentId, branchId, date) => !!await db.get(sql`
   SELECT 1 AS x FROM inquiries WHERE student_id = ${studentId} AND branch_id = ${branchId} AND exam_date = ${date}`);
-/** هل توجد مواعيد لم تُغلق بعد في نفس الفرع قبل هذا التاريخ؟ */
-export const hasEarlier = async (branchId, date) => !!await db.get(sql`
-  SELECT 1 AS x FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date} LIMIT 1`);
+/** تاريخ الموعد الذي قبله مباشرة في نفس الفرع ولم يُغلق بعد، أو null. */
+export const previousDate = async (branchId, date) => (await db.get(sql`
+  SELECT max(exam_date) AS d FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date}`)).d;
 export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inquiries WHERE last_at > ${unix}`);
 
 /** كل الاستفسارات، الأحدث أولاً. request_status فارغ = استفسر ولم يسجل هذا الموعد. */

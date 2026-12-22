@@ -11,6 +11,7 @@ import onCallback from '../tgcloud/handlers/callback_query.js';
 import daily from '../tgcloud/tasks/daily.js';
 import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
 import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
+import { clean, format } from '../tgcloud/lib/format.js';
 import { parseBranch, parseBranchNames } from '../tgcloud/lib/tg.js';
 import { ar } from '../tgcloud/lib/texts.js';
 import { de } from '../tgcloud/lib/texts-de.js';
@@ -33,7 +34,9 @@ const pdf = (id, content = `file-${id}`, name = 'Buchungsbestätigung.pdf') => {
   world.files[file_id] = utf8(`%PDF-1.7 ${content}`);
   return say(id, { document: { file_id, file_name: name, mime_type: 'application/pdf', file_size: 1000 } });
 };
-const sentTo = (id) => calls.filter((c) => c.chat_id === id && c.text).map((c) => c.text);
+/** النص كما يقرؤه الإنسان: بدون وسوم الإيموجي وعلامات الاتجاه */
+const readable = (s) => clean(s.replace(/<\/?tg-emoji[^>]*>/g, ''));
+const sentTo = (id) => calls.filter((c) => c.chat_id === id && c.text).map((c) => readable(c.text));
 const last = (id) => sentTo(id).at(-1) ?? '';
 const buttons = (id) => calls.filter((c) => c.chat_id === id && c.reply_markup?.inline_keyboard).at(-1)
   .reply_markup.inline_keyboard.flat();
@@ -201,7 +204,7 @@ test('المعهد أجّل الموعد: ينتقل كل الطلاب ويصل�
   await say(5, inDays(30));
   assert.match(last(5), /نفس التاريخ القديم/);
   await say(5, inDays(45));
-  assert.match(last(5), /ملف PDF اختياري/);
+  assert.match(last(5), /ملف PDF<\/b>[\s\S]*صورة واضحة/);
   world.files.shot = utf8('image');
   await say(5, { photo: [{ file_id: 'small' }, { file_id: 'shot', file_size: 5 }] });   // صورة تكفي هنا
   await press(5, 'submit');
@@ -334,7 +337,7 @@ test('التذكير اليومي مرة واحدة + طلب التجربة بع
   await daily({}, {});
   await drainTasks();
   assert.equal(sentTo(OWNER).length, 1);
-  assert.match(last(OWNER), /بانتظار تأكيدك: 1[\s\S]*أربيل/);
+  assert.match(last(OWNER), /طلبات تسجيل بانتظارك: 1[\s\S]*أربيل/);
   assert.equal(sentTo(5).length, 0);
 
   calls.length = 0;
@@ -429,6 +432,7 @@ test('الطالب الألماني لا يرى أي كلمة عربية في ك
   await press(8, 'q:1:0');
   await say(8, inDays(30));
   assert.match(last(8), /Erbil[\s\S]*nicht eingetragen/);
+  assert.ok(calls.at(-1).text.includes('tg-emoji'));
   await press(8, 'qx');
   await press(8, 'new');
   assert.deepEqual(buttons(8).slice(0, 2).map((b) => b.text), ['Irak', 'Jordanien']);
@@ -473,7 +477,7 @@ test('الطالب الألماني لا يرى أي كلمة عربية في ك
 
   const shown = calls.filter((c) => c.chat_id === 8 || c.method === 'answerCallbackQuery' || c.scope?.chat_id === 8);
   const leaks = JSON.stringify(shown.map(({ text, reply_markup, commands }) => ({ text, reply_markup, commands })))
-    .replaceAll(de.languageSet.replaceAll('\n', '\\n'), '').replace(/العربية – Arabisch/g, '').match(/.{0,40}[\u0600-\u06FF]+.{0,20}/g);
+    .replace(/للعربية: |Arabisch \(العربية\)/g, '').match(/.{0,40}[\u0600-\u06FF]+.{0,20}/g);
   assert.equal(leaks, null);
 
   await say(8, '/arabic');
@@ -556,6 +560,8 @@ test('حذف موعد مؤكد بالخطأ يعيد طلبات طلابه إل�
   await say(OWNER, '/pending');
   await drainTasks();
   assert.ok(sentTo(OWNER).some((t) => /هل تؤكد/.test(t)));
+  await say(OWNER, '/changes');
+  assert.match(last(OWNER), /لا توجد طلبات تأجيل/);
   await say(OWNER, '/export');
   await press(OWNER, 'rj:1:4');
   assert.match(last(5), /غير موجود على موقع Goethe/);
@@ -567,7 +573,7 @@ test('حذف موعد مؤكد بالخطأ يعيد طلبات طلابه إل�
 test('اللغة أولاً: أي رسالة أو زر من شخص جديد يعرض اختيار اللغة فقط', async () => {
   for (const m of ['hallo', '/termin', '/faq', '/export', { photo: [{ file_id: 'x' }] }]) {
     await say(9, m);
-    assert.match(last(9), /اختر لغة البوت\nWähle deine Sprache/);
+    assert.match(last(9), /اختر لغة البوت[\s\S]*Wähle deine Sprache/);
   }
   await press(9, 'ask');
   assert.match(last(9), /Wähle deine Sprache/);
@@ -603,17 +609,19 @@ test('استفسار: كل الحالات، دون كشف أن طالباً آخ
   assert.match(last(6), /غير مقبول/);
 
   await say(6, { web_app_data: { data: inDays(30) } });        // مؤكد من طالب آخر وقبله موعد
-  assert.match(last(6), /تحلَّ بالصبر[\s\S]*أربيل[\s\S]*لم تسجّل هذا الموعد باسمك/);
+  assert.match(last(6), /بعد حوالي 20 يوماً من اليوم[\s\S]*أربيل[\s\S]*لم تسجّل هذا الموعد باسمك/);
   assert.doesNotMatch(last(6), /مؤكد|يؤكد|تأكد|طالب آخر/);
 
   const ask = async (id, b, d) => { await press(id, `qb:${b}`); await say(id, d); return last(id); };
-  assert.match(await ask(6, erbil, inDays(20)), /لم يتأكد عندنا بعد[\s\S]*لا توجد عندنا مواعيد قبل/);
+  assert.match(await ask(6, erbil, inDays(20)), /لم يتأكد عندنا بعد[\s\S]*هو التالي في فرع أربيل/);
   assert.match(await ask(6, erbil, inDays(40)), /غير مسجل عندنا[\s\S]*تحلَّ بالصبر/);
-  assert.doesNotMatch(await ask(6, dokki, inDays(5)), /تحلَّ|لا توجد عندنا مواعيد قبل/);
-  assert.match(await ask(5, erbil, inDays(30)), /طلبك لهذا الموعد مسجل/);
+  assert.doesNotMatch(await ask(6, dokki, inDays(5)), /تحلَّ|هو التالي|بعد حوالي/);
+  assert.match(await ask(5, erbil, inDays(30)), /طلبك لهذا الموعد مسجل[\s\S]*بعد حوالي 20 يوماً/);
+  await say(5, '/status');
+  assert.match(last(5), /مؤكد\n⏳ التوقعات بعد حوالي 20 يوماً/);
   await say(OWNER, '/done 2');
   assert.match(await ask(6, erbil, inDays(20)), /انتهى العمل/);
-  assert.match(await ask(6, erbil, inDays(30)), /لا توجد عندنا مواعيد قبل/);
+  assert.match(await ask(6, erbil, inDays(30)), /هو التالي/);
 
   // من الاستفسار إلى التسجيل: الدليل فقط
   await press(6, `reg:${erbil}:${addDays(today(), 30)}`);
@@ -649,6 +657,77 @@ test('إلغاء الاستفسار لا يحذف طلباً غير مكتمل',
   await say(5, '❌ إلغاء');
   await press(5, 'resume');
   assert.match(last(5), /Nachweis/);
+});
+
+test('طلبات التغيير في قائمة منفصلة عن طلبات التسجيل', async () => {
+  await register(5);
+  await press(OWNER, 'ok:1');
+  await press(5, 'chc:1');
+  await pdf(5, 'mail');
+  await press(5, 'submit');
+  await register(6);
+  const cards = async (cmd) => {
+    calls.length = 0;
+    await say(OWNER, cmd);
+    await drainTasks();
+    return sentTo(OWNER).join('\n');
+  };
+  const [pending, changes] = [await cards('/pending'), await cards('/changes')];
+  assert.ok(pending.includes('طلب تسجيل موعد') && !pending.includes('طلب إلغاء'));
+  assert.ok(changes.includes('طلب إلغاء موعد') && !changes.includes('طلب تسجيل'));
+  await say(OWNER, '/admin');
+  assert.match(last(OWNER), /تسجيل بانتظارك: <b>1<[\s\S]*إلغاء بانتظارك: <b>1</);
+});
+
+/** كل النصوص مع أمثلة للمتغيرات */
+const allTexts = (t) => Object.entries(t).flatMap(([k, v]) => {
+  if (['b', 'commands', 'shortDescription'].includes(k)) return [];
+  if (k === 'faq') return v.map((x) => `❓ <b>${x[0]}</b>\n\n${x[1]}`);
+  if (typeof v === 'string') return [v];
+  if (typeof v !== 'function') return [];
+  const place = t === ar ? '🏛 العراق – أربيل\n📅 <b>الخميس 21.01.2027</b> (بعد 30 يوماً)' : '🏛 Irak – Erbil\n📅 <b>Donnerstag, 21.01.2027</b> (in 30 Tagen)';
+  const sample = { emailSaved: ['very.long.address@gmail.com'], usernameSaved: ['some_user'], askDate: [true, true], askInquiryDate: [true],
+    inquiryIn: [t === ar ? 'الرباط' : 'Rabat', t === ar ? '20 يوماً' : '20 Tagen'], review: ['Buchungsbestätigung.pdf', place] }[k];
+  return [v(...(sample ?? [place, t === ar ? 'سبب' : 'Grund']))];
+});
+
+test('اتجاه كل سطر: العربية من اليمين والألمانية من اليسار', () => {
+  const strong = (line) => /[\u200E\u200F\u0600-\u06FF]|\p{Script=Latin}/u.exec(line.replace(/<[^>]+>/g, ''))?.[0];
+  for (const [t, wanted] of [[ar, 'rtl'], [de, 'ltr']]) {
+    for (const text of allTexts(t)) {
+      for (const [i, line] of format(text)[1].text.split('\n').entries()) {
+        if (!line.trim() || /Für Deutsch|للعربية/.test(line)) continue;
+        const c = strong(line);
+        assert.equal(!c ? 'ltr' : /[\u200F\u0600-\u06FF]/.test(c) ? 'rtl' : 'ltr', wanted, `${i}: ${line}`);
+      }
+    }
+  }
+});
+
+test('الإيموجي: كل إيموجي في النصوص له بديل من تيليجرام، والأكواد والروابط لا تتغير', () => {
+  const [rich] = format('✅ <code>/add ✅</code> <a href="x">📢 y</a>\n1️⃣ أول', {
+    inline_keyboard: [[{ text: '➕ جديد', callback_data: 'new' }, { text: 'التالي ▶️', callback_data: 'n' }]],
+  });
+  assert.match(rich.text, /<tg-emoji emoji-id="\d+">✅<\/tg-emoji> .?<code>\/add ✅<\/code> <a href="x">📢 y<\/a>\n.<tg-emoji emoji-id="\d+">1️⃣/u);
+  assert.equal(rich.reply_markup.inline_keyboard[0][0].text, 'جديد');
+  assert.ok(rich.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id);
+  for (const text of [...allTexts(ar), ...allTexts(de)]) {
+    const left = format(text)[0].text.replace(/<tg-emoji.*?<\/tg-emoji>|<code>.*?<\/code>|<a .*?<\/a>/gs, '').match(/\p{Extended_Pictographic}/gu);
+    assert.equal(left, null, text);
+  }
+});
+
+test('إذا رفض تيليجرام الإيموجي الخاصة تصل الرسالة بإيموجي عادية', async () => {
+  world.api.sendMessage = (p) => {
+    if (p.text.includes('tg-emoji')) throw new BotApiError(400, 'Bad Request: custom emoji not allowed');
+  };
+  await say(OWNER, '/admin');
+  assert.match(calls.at(-1).text, /🛠 <b>لوحة التحكم/);
+});
+
+test('لصق أمر من المساعدة مع علامات اتجاه مخفية يعمل', async () => {
+  await say(OWNER, `\u200F/add\n\u200F${inDays(5)} | العراق | أربيل`);
+  assert.match(last(OWNER), /تم حفظ: <b>1</);
 });
 
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {

@@ -4,9 +4,9 @@ import { esc } from './texts.js';
 
 const CHANNEL_HTML = `<a href="${CHANNEL_LINK}">JYRY GROUP</a>`;
 const QUESTIONS =
-  '1- Wie hieß dein Thema in <b>Teil 1</b>?\n' +
-  '2- Wie hieß dein Thema in <b>Teil 2</b>?\n' +
-  '3- Welche <b>Version der Leitpunkte (Fragen)</b> hattest du, besonders in <b>Teil 2</b>?\n\n' +
+  '1️⃣ Wie hieß dein Thema in <b>Teil 1</b>?\n' +
+  '2️⃣ Wie hieß dein Thema in <b>Teil 2</b>?\n' +
+  '3️⃣ Welche <b>Version der Leitpunkte (Fragen)</b> hattest du, besonders in <b>Teil 2</b>?\n\n' +
   'Wenn du die Version nicht kennst, bitte den Admin, dir alle Versionen zu zeigen, und wähle deine aus.';
 
 export const de = {
@@ -50,19 +50,19 @@ export const de = {
     ['faq', 'Häufige Fragen'],
     ['warum', 'Warum ist deine Erfahrung wichtig?'],
     ['email', 'E-Mail ändern'],
-    ['arabic', 'العربية – Arabisch'],
+    ['arabic', 'Arabisch (العربية)'],
     ['deutsch', 'Deutsch'],
   ],
   description: 'Der Bot von JYRY GROUP für Prüfungstermine Goethe B2 Schreiben.\n\nDer Bot postet keine Erwartungen, ' +
     'sondern erfasst schnell deinen Termin. Die Erwartungen erscheinen rechtzeitig im Kanal JYRY GROUP.\n\nTippe auf START 👇',
   shortDescription: 'Prüfungstermine Goethe B2 Schreiben – JYRY GROUP',
-  languageSet: '✅ Sprache des Bots: <b>Deutsch</b>\n\nللعربية: /arabic',
+  languageSet: '✅ Sprache des Bots: <b>Deutsch</b>\n\n\u200Fللعربية: \u200E/arabic',
 
   // ── Beitritt und Registrierung ──
   subscribe: (name) =>
     `Hallo ${esc(name)} 👋\n\nIch bin der Bot <b>JYRY ERWARTUNGEN</b>. Ich erfasse schnell Prüfungstermine für ` +
     '<b>Goethe B2 Schreiben</b> und helfe dem Admin, nach der Prüfung von deiner Erfahrung zu hören. So wird das System besser.\n\n' +
-    'ℹ️ <b>Die Erwartungen erscheinen nicht hier</b>, sondern rechtzeitig im Kanal JYRY GROUP.\n\n' +
+    'ℹ️ <b>Die Erwartungen erscheinen nicht hier</b>, sondern rechtzeitig im Kanal ' + CHANNEL_HTML + '.\n\n' +
     '<b>Zuerst</b> tritt bitte beiden Kanälen bei und tippe dann auf «✅ Ich bin beigetreten»:',
   notSubscribed: 'Du bist noch nicht beiden Kanälen beigetreten. Bitte tritt bei und tippe dann noch einmal.',
   subscriptionBroken: '⚙️ Die Mitgliedschaft kann gerade nicht geprüft werden. Der Admin ist informiert. ' +
@@ -110,11 +110,12 @@ export const de = {
     'so wie du sie vom Goethe-Institut bekommen hast:\n' +
     '• <code>Buchungsbestätigung.pdf</code>\n• <code>Prüfungseinladung.pdf</code>\n\n' +
     'Das Datum für das Modul Schreiben muss in der Datei zu sehen sein.\nTippe auf 📎 und dann auf <b>Datei / File</b>.',
-  askProofChange: '📎 <b>Schick den Nachweis vom Goethe-Institut</b>\n\nEin Screenshot der E-Mail reicht. ' +
-    'Eine PDF-Datei ist optional.',
+  askProofChange: '📎 <b>Schick den Nachweis vom Goethe-Institut</b>\n\nDu hast zwei Möglichkeiten:\n\n' +
+    '📄 <b>PDF-Datei</b> vom Institut (am besten lesbar)\n🖼 <b>Klares Bild</b> (Screenshot) der E-Mail\n\n' +
+    '⚠️ Der Name des Instituts und das Datum müssen gut lesbar sein. Unklare Nachweise werden abgelehnt.',
   needPdf: '❌ Wir brauchen eine <b>PDF-Datei</b> vom Institut (<code>Buchungsbestätigung.pdf</code> oder ' +
     '<code>Prüfungseinladung.pdf</code>). Bilder und andere Dateien gehen hier nicht.',
-  needPdfOrPhoto: '❌ Sende ein Bild (Screenshot) oder eine PDF-Datei.',
+  needPdfOrPhoto: '❌ Sende den Nachweis als PDF-Datei oder als klares Bild (Screenshot).',
   brokenPdf: '❌ Das ist keine gültige PDF-Datei. Sende die Originaldatei vom Institut.',
   tooBig: `❌ Die Datei ist größer als ${MAX_FILE_MB} MB. Sende die Originaldatei vom Institut.`,
   downloadFailed: '⚠️ Ich konnte die Datei nicht lesen. Bitte sende sie noch einmal.',
@@ -190,7 +191,8 @@ export const de = {
 
   // ── Standorte und Anfrage ──
   branchesTitle: '🏛 <b>Standorte, für die wir Erwartungen veröffentlichen</b>',
-  branchesNote: 'Die Erwartungen erscheinen im Kanal JYRY GROUP, nicht hier.\nDein Standort fehlt? Melde deinen Termin und wähle ' +
+  branchesNote: `📢 Die Erwartungen erscheinen im Kanal ${CHANNEL_HTML}, nicht hier.\n\n` +
+    'Dein Standort fehlt? Melde deinen Termin und wähle ' +
     '«✍️ Mein Standort fehlt in der Liste». Der Admin prüft ihn.',
   noBranches: 'Es sind noch keine Standorte eingetragen. Bitte versuche es später.',
   askCountry: '🔎 <b>Termin abfragen</b>\n\n🌍 Wähle das <b>Land</b>:',
@@ -208,13 +210,22 @@ export const de = {
   inquiryNotYours: '📝 Du hast diesen Termin nicht unter deinem Namen gemeldet. Wenn es dein Termin ist, melde ihn mit Nachweis, ' +
     'damit wir nach der Prüfung von deiner Erfahrung lernen.',
   inquiryYours: '✅ Deine Anfrage für diesen Termin ist eingetragen. Den Stand siehst du unter /status',
-  inquiryDone: '🏁 Dieser Termin ist abgeschlossen. Such die Erwartungen im Kanal.',
+  inquiryDone: `🏁 Dieser Termin ist abgeschlossen. Die Erwartungen findest du im Kanal ${CHANNEL_HTML}`,
   inquiryWait: (city) =>
     `⏳ <b>Bitte hab etwas Geduld.</b> Am Standort <b>${esc(city)}</b> gibt es Termine vor diesem Datum. Deren Erwartungen ` +
-    'müssen zuerst im Kanal erscheinen.\n\nDie Erwartungen erscheinen an jedem Standort nach Datum. Kein Termin wird vorgezogen.',
+    `müssen zuerst im Kanal ${CHANNEL_HTML} erscheinen.` + '\n\nDie Erwartungen erscheinen an jedem Standort nach Datum. Kein Termin wird vorgezogen.',
+  inquiryIn: (city, days) =>
+    (days
+      ? `⏳ <b>Die Erwartungen für diesen Termin kommen in etwa ${days}</b> (ab heute).\n\nVorher gibt es am Standort ` +
+        `<b>${esc(city)}</b> noch einen anderen Termin. Wenn er vorbei ist und die Erfahrungen eingetragen sind, ist dieser ` +
+        'Termin an der Reihe. Die Zeit ist geschätzt und kann sich ändern.'
+      : `⏳ <b>Die Erwartungen für diesen Termin kommen bald</b>.\n\nDer vorherige Termin am Standort <b>${esc(city)}</b> ist ` +
+        'vorbei. Wir tragen gerade die Erfahrungen ein.') +
+    `\n\n📢 Die Erwartungen erscheinen im Kanal ${CHANNEL_HTML}, an jedem Standort nach Datum.`,
   inquiryNext: (city) =>
-    `📣 Am Standort <b>${esc(city)}</b> haben wir keinen Termin vor diesem Datum. Die Erwartungen erscheinen rechtzeitig im Kanal, ` +
-    'meistens nachdem der vorherige Termin vorbei ist und die Erfahrungen eingetragen sind.',
+    `📣 <b>Dieser Termin ist der nächste am Standort ${esc(city)}</b>. Vor ihm gibt es keinen anderen.\n\n` +
+    `Die Erwartungen erscheinen rechtzeitig im Kanal ${CHANNEL_HTML}.`,
+  statusIn: (days) => (days ? `⏳ Erwartungen in etwa ${days}` : '⏳ Erwartungen kommen bald'),
 
   // ── Häufige Fragen: [Frage, Antwort] ──
   faqTitle: '❓ <b>Häufige Fragen</b>\n\nWähle deine Frage:',
@@ -241,7 +252,7 @@ export const de = {
       'Der Admin prüft jeden Nachweis selbst. Du bekommst hier eine Nachricht mit der Bestätigung oder dem Grund der Ablehnung. ' +
       'Bitte lösche den Chat nicht.\n\nStand deiner Anfrage: /status'],
     ['Termin verschoben oder abgesagt?',
-      'Melde es mit /change und sende den Nachweis vom Institut. Ein Screenshot der E-Mail reicht.\n\n' +
+      'Melde es mit /change und sende den Nachweis vom Institut: am besten eine PDF-Datei oder ein klares Bild (Screenshot) der E-Mail.\n\n' +
       'Das geht, sobald der Admin deinen Termin bestätigt hat.'],
     ['Warum Gmail und Benutzername?',
       'Damit der Admin dich nach der Prüfung erreichen und nach deiner Erfahrung fragen kann. Nur der Admin sieht deine Daten und Dateien.'],

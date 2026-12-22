@@ -2,20 +2,38 @@
 import { api, kv, BotApiError } from 'sdk';
 import { CHANNEL, CHANNEL_LINK, DISCUSSION_LINK, WEBAPP_URL } from './config.js';
 import { fmtLong, relative } from './dates.js';
+import { format } from './format.js';
 import { textsFor, langOf } from './i18n.js';
 import { esc } from './texts.js';
 
 // ───────────── الأزرار ─────────────
-export const btn = (text, callback_data) => ({ text, callback_data });
+/** style: success أخضر، danger أحمر، primary أزرق */
+export const btn = (text, callback_data, style) => ({ text, callback_data, ...(style && { style }) });
 export const link = (text, url) => ({ text, url });
 export const inline = (...rows) => ({ inline_keyboard: rows.filter((r) => r.length) });
 export const REMOVE_KEYBOARD = { remove_keyboard: true };
 
 // ───────────── الإرسال ─────────────
-export const send = (chat_id, text, reply_markup) => api.sendMessage({
-  chat_id, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-  ...(reply_markup && { reply_markup }),
-});
+/** إذا رفض تيليجرام الإيموجي الخاصة (مثلاً انتهى Premium) تُرسل نفس الرسالة بإيموجي عادية. */
+async function formatted(text, reply_markup, call) {
+  const [rich, plain] = format(text, reply_markup).map((m) => ({
+    text: m.text, parse_mode: 'HTML', ...(m.reply_markup && { reply_markup: m.reply_markup }),
+  }));
+  try {
+    return await call(rich);
+  } catch (e) {
+    if (e.code !== 400 || !/emoji|document_invalid|entit/i.test(e.description ?? '')) throw e;
+    console.warn(`custom emoji refused: ${e.description}`);
+    return call(plain);
+  }
+}
+
+const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
+export const send = (chat_id, text, reply_markup) =>
+  formatted(text, reply_markup, (m) => api.sendMessage({ chat_id, ...m, ...NO_PREVIEW }));
+/** ملف أو صورة بنص منسق: method = sendDocument / sendPhoto */
+export const sendFile = (method, params, caption) =>
+  formatted(caption, undefined, ({ text, ...m }) => api[method]({ ...params, ...m, caption: text }));
 
 /** إرسال لا يوقف العملية إذا حظر المستلم البوت. */
 export async function trySend(chatId, text, markup) {
@@ -48,10 +66,8 @@ export async function sendBatch(items, message) {
 /** يعدل الرسالة التي فيها الزر، وإذا لم يمكن تعديلها يرسل رسالة جديدة. */
 export async function edit(u, text, reply_markup) {
   try {
-    await api.editMessageText({
-      chat_id: u.id, message_id: u.messageId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-      ...(reply_markup && { reply_markup }),
-    });
+    await formatted(text, reply_markup, (m) =>
+      api.editMessageText({ chat_id: u.id, message_id: u.messageId, ...m, ...NO_PREVIEW }));
   } catch (e) {
     if (/not modified/i.test(e.description ?? '')) return;
     await send(u.id, text, reply_markup);

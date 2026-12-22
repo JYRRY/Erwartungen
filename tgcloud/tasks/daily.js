@@ -18,12 +18,14 @@ export default async function () {
   await tasks.enqueue('followup');
 
   const exams = await queue();
-  const pending = await pendingCount();
+  const pending = await pendingCount(false);
+  const changes = await pendingCount(true);
   const asked = await newInquiries();
   const past = exams.filter((e) => e.exam_date < t);
   const soon = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS));
   const parts = [
-    pending && `📥 <b>طلبات بانتظار تأكيدك: ${pending}</b> – /pending`,
+    pending && `📥 <b>طلبات تسجيل بانتظارك: ${pending}</b> – /pending`,
+    changes && `🔄 <b>طلبات تأجيل أو إلغاء بانتظارك: ${changes}</b> – /changes`,
     asked && `🔎 <b>استفسارات جديدة: ${asked}</b> – /inquiries`,
     soon.length && `🔥 <b>توقعات مستحقة خلال ${REMIND_DAYS} أيام:</b>\n\n${list(soon)}`,
     past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أرسل /done:</b>\n\n${list(past)}`,

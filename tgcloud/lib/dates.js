@@ -41,16 +41,22 @@ export const fmtTime = (unix) => {
   return `${fmt(s.slice(0, 10))} ${s.slice(11, 16)}`;
 };
 
+export const daysUntil = (iso) => Math.round((utc(iso) - utc(today())) / DAY);
+/** عدد الأيام ككلمات: "يوم واحد"، "20 يوماً"، "20 Tagen" (بعد in). */
+export function countDays(n, lang = 'ar') {
+  if (lang === 'de') return n === 1 ? 'einem Tag' : `${n} Tagen`;
+  if (n === 1) return 'يوم واحد';
+  return n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوماً`;
+}
+
 export function relative(iso, lang = 'ar') {
-  const n = Math.round((utc(iso) - utc(today())) / DAY);
+  const n = daysUntil(iso);
   if (lang === 'de') {
     const near = { 0: 'heute', 1: 'morgen', '-1': 'gestern' }[n];
-    return near ?? (n > 0 ? `in ${n} Tagen` : `vor ${-n} Tagen`);
+    return near ?? (n > 0 ? `in ${countDays(n, lang)}` : `vor ${countDays(-n, lang)}`);
   }
   if (n === 0) return 'اليوم';
   if (n === 1) return 'غداً';
   if (n === -1) return 'أمس';
-  const a = Math.abs(n);
-  const days = a === 2 ? 'يومين' : a <= 10 ? `${a} أيام` : `${a} يوماً`;
-  return n > 0 ? `بعد ${days}` : `قبل ${days}`;
+  return n > 0 ? `بعد ${countDays(n)}` : `قبل ${countDays(-n)}`;
 }

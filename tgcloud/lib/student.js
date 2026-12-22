@@ -2,7 +2,8 @@
 import { api, kv, tasks } from 'sdk';
 import * as db from './store.js';
 import { CHANNEL_LINK, HASH_MAX_MB, MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
-import { addDays, fmtLong, parseDate, today } from './dates.js';
+import { addDays, countDays, daysUntil, fmtLong, parseDate, today } from './dates.js';
+import { buttonLabel } from './format.js';
 import { isPdf, sha256 } from './bytes.js';
 import { LANGS, reasonFor } from './i18n.js';
 import { esc } from './texts.js';
@@ -168,7 +169,7 @@ async function askProof(u, kind) {
 }
 
 const proofButtons = (u) =>
-  inline([btn(u.t.b.submit, 'submit')], [btn(u.t.b.restart, 'new'), btn(u.t.b.cancel, 'discard')]);
+  inline([btn(u.t.b.submit, 'submit', 'success')], [btn(u.t.b.restart, 'new'), btn(u.t.b.cancel, 'discard')]);
 
 async function onFile(u, message) {
   const draft = u.student.state === 'proof' ? await db.getDraft(u.id) : null;
@@ -279,7 +280,8 @@ async function status(u) {
   const label = (r) => {
     if (r.status === 'pending') return u.t.statusPending;
     if (r.status === 'rejected') return u.t.statusRejected(reasonFor(u.student, r.reject_reason));
-    return { cancelled: u.t.statusCancelled, done: u.t.statusDone }[r.exam_status] ?? u.t.statusConfirmed;
+    return { cancelled: u.t.statusCancelled, done: u.t.statusDone }[r.exam_status] ?? u.t.statusConfirmed +
+      (r.previous_date ? `\n${u.t.statusIn(waitDays(r.previous_date, u.lang))}` : '');
   };
   await send(u.id, `${u.t.statusTitle}\n\n${
     list.map((r) => `${examText({ ...r, exam_date: r.real_date }, u.lang)}\n${label(r)}`).join('\n\n')}`);
@@ -344,16 +346,19 @@ async function inquiryDate(u, branchId) {
   await sendDateBox(u, (box) => `${examText(branch, u.lang)}\n\n${u.t.askInquiryDate(box)}`);
 }
 
+/** كم بقي على نزول التوقعات، أو null إذا مضى الموعد السابق ولم يُغلق بعد (تنزل قريباً). */
+const waitDays = (previous, lang) => (daysUntil(previous) > 0 ? countDays(daysUntil(previous), lang) : null);
+
 async function onInquiryDate(u, branchId, input) {
   const date = await checkDate(u, input);
   if (!date) return;
   const branch = await db.getBranch(branchId);
   await db.setState(u.id, '');
   await db.addInquiry(u.id, branchId, date);
-  const [exam, mine, earlier] = await Promise.all([
+  const [exam, mine, previous] = await Promise.all([
     db.findExam(branch.country, branch.city, date),
     db.alreadyRegistered(u.id, branch.country, branch.city, date),
-    db.hasEarlier(branchId, date),
+    db.previousDate(branchId, date),
   ]);
   await send(u.id, u.t.dateSaved(fmtLong(date, u.lang)), REMOVE_KEYBOARD);
 
@@ -368,10 +373,11 @@ async function onInquiryDate(u, branchId, input) {
   else if (!known) parts.push(u.t.inquiryUnknown);
   else if (!exam.confirmed_at) parts.push(u.t.inquiryUnconfirmed);
   const city = cityName(branch, u.lang);
-  if (earlier) parts.push(u.t.inquiryWait(city));
-  else if (known || mine) parts.push(u.t.inquiryNext(city));
+  // المدة تُحسب من اليوم حتى الموعد الذي قبله في نفس الفرع
+  if (known || mine) parts.push(previous ? u.t.inquiryIn(city, waitDays(previous, u.lang)) : u.t.inquiryNext(city));
+  else if (previous) parts.push(u.t.inquiryWait(city));
   if (!mine && known && exam.confirmed_at) parts.push(u.t.inquiryNotYours);
-  await send(u.id, parts.join('\n\n'), inline(mine ? [] : [btn(u.t.b.register, `reg:${branchId}:${date}`)], again));
+  await send(u.id, parts.join('\n\n'), inline(mine ? [] : [btn(u.t.b.register, `reg:${branchId}:${date}`, 'success')], again));
 }
 
 /** من الاستفسار إلى التسجيل: الفرع والتاريخ معروفان، ويبقى الدليل فقط. */
@@ -389,7 +395,7 @@ async function registerFromInquiry(u, branchId, date) {
 
 // ───────────── اللغة ─────────────
 
-const pickLanguage = (u) => send(u.id, '🌐 اختر لغة البوت\nWähle deine Sprache',
+const pickLanguage = (u) => send(u.id, '\u200F🌐 <b>اختر لغة البوت</b>\n\n\u200E🌐 <b>Wähle deine Sprache</b>',
   inline([btn('العربية', 'lang:ar'), btn('Deutsch', 'lang:de')]));
 
 /** يحفظ اللغة ثم يكمل الطالب من نفس مكانه. */
@@ -443,7 +449,7 @@ export async function studentMessage(u, message) {
   if (!text) return send(u.id, u.t.fallback);
   const command = /^\/([a-z]+)/.exec(text)?.[1];
   if (command) return (COMMANDS[command] ?? (() => send(u.id, u.t.fallback)))(u);
-  if (Object.values(LANGS).some((t) => t.b.cancel === text)) return discard(u);
+  if (Object.values(LANGS).some((t) => buttonLabel(t.b.cancel) === buttonLabel(text))) return discard(u);
 
   if (askedBranch(u)) return onDate(u, text);
   switch (u.student.state) {
