@@ -32,26 +32,37 @@ export const de = {
     cancelExam: '🚫 Termin abgesagt',
     contactAdmin: '✉️ Admin kontaktieren',
     newRequest: '🔁 Neue Anfrage',
+    ask: '🔎 Wann kommen meine Erwartungen?',
+    askAgain: '🔎 Anderen Termin abfragen',
+    branches: '🏛 Verfügbare Standorte',
+    faq: '❓ Häufige Fragen',
+    register: '➕ Diesen Termin mit Nachweis melden',
+    backToFaq: '↩️ Alle Fragen',
+    channel: '📢 Kanal JYRY GROUP',
   },
   commands: [
     ['start', 'Hauptmenü'],
     ['termin', 'Prüfungstermin melden'],
+    ['frage', 'Wann kommen meine Erwartungen?'],
+    ['filialen', 'Standorte mit Erwartungen'],
     ['change', 'Institut hat verschoben oder abgesagt'],
     ['status', 'Meine Termine'],
+    ['faq', 'Häufige Fragen'],
     ['warum', 'Warum ist deine Erfahrung wichtig?'],
     ['email', 'E-Mail ändern'],
     ['arabic', 'العربية – Arabisch'],
     ['deutsch', 'Deutsch'],
   ],
-  description: 'Der Bot von JYRY GROUP für Prüfungstermine Goethe B2 Schreiben.\n\nMelde deinen Termin mit Nachweis, ' +
-    'dann erscheinen deine Erwartungen rechtzeitig.\n\nTippe auf START 👇',
+  description: 'Der Bot von JYRY GROUP für Prüfungstermine Goethe B2 Schreiben.\n\nDer Bot postet keine Erwartungen, ' +
+    'sondern erfasst schnell deinen Termin. Die Erwartungen erscheinen rechtzeitig im Kanal JYRY GROUP.\n\nTippe auf START 👇',
   shortDescription: 'Prüfungstermine Goethe B2 Schreiben – JYRY GROUP',
   languageSet: '✅ Sprache des Bots: <b>Deutsch</b>\n\nللعربية: /arabic',
 
   // ── Beitritt und Registrierung ──
   subscribe: (name) =>
-    `Hallo ${esc(name)} 👋\n\nIch bin der Bot <b>JYRY ERWARTUNGEN</b>. Ich sammle Prüfungstermine für ` +
-    '<b>Goethe B2 Schreiben</b>, damit die Erwartungen für deinen Termin rechtzeitig erscheinen.\n\n' +
+    `Hallo ${esc(name)} 👋\n\nIch bin der Bot <b>JYRY ERWARTUNGEN</b>. Ich erfasse schnell Prüfungstermine für ` +
+    '<b>Goethe B2 Schreiben</b> und helfe dem Admin, nach der Prüfung von deiner Erfahrung zu hören. So wird das System besser.\n\n' +
+    'ℹ️ <b>Die Erwartungen erscheinen nicht hier</b>, sondern rechtzeitig im Kanal JYRY GROUP.\n\n' +
     '<b>Zuerst</b> tritt bitte beiden Kanälen bei und tippe dann auf «✅ Ich bin beigetreten»:',
   notSubscribed: 'Du bist noch nicht beiden Kanälen beigetreten. Bitte tritt bei und tippe dann noch einmal.',
   subscriptionBroken: '⚙️ Die Mitgliedschaft kann gerade nicht geprüft werden. Der Admin ist informiert. ' +
@@ -176,6 +187,68 @@ export const de = {
   summaryCancel: '🚫 Absage durch das Institut',
   summaryPostpone: '🔄 Verschiebung durch das Institut',
   summaryNewDate: (d) => `➡️ Neu: <b>${d}</b>`,
+
+  // ── Standorte und Anfrage ──
+  branchesTitle: '🏛 <b>Standorte, für die wir Erwartungen veröffentlichen</b>',
+  branchesNote: 'Die Erwartungen erscheinen im Kanal JYRY GROUP, nicht hier.\nDein Standort fehlt? Melde deinen Termin und wähle ' +
+    '«✍️ Mein Standort fehlt in der Liste». Der Admin prüft ihn.',
+  noBranches: 'Es sind noch keine Standorte eingetragen. Bitte versuche es später.',
+  askCountry: '🔎 <b>Termin abfragen</b>\n\n🌍 Wähle das <b>Land</b>:',
+  askInquiryDate: (box) =>
+    '📅 <b>Um welches Datum geht es?</b>' +
+    (box
+      ? '\n\nTippe unten auf den großen Button 👇 und gib nur die Zahlen ein. Die Punkte kommen automatisch.'
+      : '\n\nSchreib es nur in dieser Form: <code>05.09.2026</code>'),
+  askBranchMissing: '🏛 Für diesen Standort veröffentlichen wir zurzeit keine Erwartungen (/filialen).\n\n' +
+    'Wenn du dort einen Termin hast, melde ihn mit Nachweis. Der Admin prüft ihn dann.',
+  inquiryUnknown: '❗️ <b>Dieser Termin ist bei uns nicht eingetragen.</b>\nWenn es dein Termin ist, melde ihn jetzt mit Nachweis, ' +
+    'damit er in die Reihenfolge kommt.',
+  inquiryUnconfirmed: '❗️ <b>Dieser Termin ist bei uns noch nicht bestätigt.</b>\nWenn es dein Termin ist, melde ihn jetzt mit ' +
+    'Nachweis, damit der Admin ihn bestätigen kann.',
+  inquiryNotYours: '📝 Du hast diesen Termin nicht unter deinem Namen gemeldet. Wenn es dein Termin ist, melde ihn mit Nachweis, ' +
+    'damit wir nach der Prüfung von deiner Erfahrung lernen.',
+  inquiryYours: '✅ Deine Anfrage für diesen Termin ist eingetragen. Den Stand siehst du unter /status',
+  inquiryDone: '🏁 Dieser Termin ist abgeschlossen. Such die Erwartungen im Kanal.',
+  inquiryWait: (city) =>
+    `⏳ <b>Bitte hab etwas Geduld.</b> Am Standort <b>${esc(city)}</b> gibt es Termine vor diesem Datum. Deren Erwartungen ` +
+    'müssen zuerst im Kanal erscheinen.\n\nDie Erwartungen erscheinen an jedem Standort nach Datum. Kein Termin wird vorgezogen.',
+  inquiryNext: (city) =>
+    `📣 Am Standort <b>${esc(city)}</b> haben wir keinen Termin vor diesem Datum. Die Erwartungen erscheinen rechtzeitig im Kanal, ` +
+    'meistens nachdem der vorherige Termin vorbei ist und die Erfahrungen eingetragen sind.',
+
+  // ── Häufige Fragen: [Frage, Antwort] ──
+  faqTitle: '❓ <b>Häufige Fragen</b>\n\nWähle deine Frage:',
+  faq: [
+    ['Was macht dieser Bot?',
+      'Der Bot <b>veröffentlicht keine Erwartungen</b>. Er ist dafür da:\n\n• Prüfungstermine schnell und mit Nachweis zu erfassen.\n' +
+      '• dem Admin zu helfen, nach der Prüfung von deiner Erfahrung zu hören. So wird das System schneller besser.\n\n' +
+      `Die Erwartungen erscheinen im offiziellen Kanal ${CHANNEL_HTML}`],
+    ['Wo und wann kommen meine Erwartungen?',
+      `Rechtzeitig im offiziellen Kanal ${CHANNEL_HTML}.\n\nMeistens ist das, wenn der vorherige Termin vorbei ist und die ` +
+      'Erfahrungen eingetragen sind. Dann ist der nächste Termin an der Reihe.'],
+    ['Warum sind meine Erwartungen noch nicht da?',
+      'Die Erwartungen erscheinen an jedem Standort <b>nach Datum</b>. Kein Termin wird vorgezogen. Gibt es an deinem Standort ' +
+      'einen früheren Termin, kommt er zuerst.\n\nSo prüfst du deinen Termin: /frage'],
+    ['Für welche Standorte gibt es Erwartungen?', 'Alle verfügbaren Standorte findest du hier: /filialen'],
+    ['Mein Standort fehlt. Was nun?',
+      'Melde deinen Termin mit /termin und wähle «✍️ Mein Standort fehlt in der Liste». Schreib dann Land und Stadt und sende ' +
+      'den Nachweis. Der Admin prüft ihn und antwortet dir hier.'],
+    ['Welchen Nachweis braucht ihr?',
+      'Eine PDF-Datei vom Goethe-Institut, in der das Datum für das Modul Schreiben steht:\n\n' +
+      '• <code>Buchungsbestätigung.pdf</code>\n• oder <code>Prüfungseinladung.pdf</code>\n\n' +
+      'So vermeiden wir Termine, die es gar nicht gibt.'],
+    ['Wann wird mein Termin bestätigt?',
+      'Der Admin prüft jeden Nachweis selbst. Du bekommst hier eine Nachricht mit der Bestätigung oder dem Grund der Ablehnung. ' +
+      'Bitte lösche den Chat nicht.\n\nStand deiner Anfrage: /status'],
+    ['Termin verschoben oder abgesagt?',
+      'Melde es mit /change und sende den Nachweis vom Institut. Ein Screenshot der E-Mail reicht.\n\n' +
+      'Das geht, sobald der Admin deinen Termin bestätigt hat.'],
+    ['Warum Gmail und Benutzername?',
+      'Damit der Admin dich nach der Prüfung erreichen und nach deiner Erfahrung fragen kann. Nur der Admin sieht deine Daten und Dateien.'],
+    ['Was mache ich nach der Prüfung?',
+      'Schick dem Admin deine Erfahrung:\n\n' + QUESTIONS + '\n\nWarum ist das so wichtig? /warum'],
+    ['Ist das kostenlos?', 'Ja, die Erwartungen und der Bot sind für alle kostenlos. Dein Beitrag ist deine Erfahrung nach der Prüfung.'],
+  ],
 
   rejectReasons: [
     'Der Nachweis ist unklar oder nicht lesbar',

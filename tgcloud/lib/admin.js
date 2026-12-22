@@ -101,6 +101,9 @@ async function warnings(r, proofs) {
   if (!known?.active) {
     notes.push('➕ هذا الفرع ليس في قائمتك. إذا أكدت الطلب سيُضاف إليها.');
   }
+  if (known && await db.hasInquired(r.student_id, known.id, r.exam_date)) {
+    notes.push('🔎 استفسر هذا الطالب عن هذا الموعد قبل أن يسجله.');
+  }
   notes.push(await registeredNote(await db.findExam(r.country, r.city, r.exam_date)));
   return notes;
 }
@@ -160,12 +163,14 @@ async function panel(u) {
     `🛠 <b>لوحة التحكم – JYRY ERWARTUNGEN</b>\n${LINE}\n` +
     `📥 طلبات بانتظار تأكيدك: <b>${await db.pendingCount()}</b>\n🗓 مواعيد قادمة: <b>${queue.length - past}</b>\n` +
     `🟢 مؤكدة: <b>${confirmed}</b>  ⚪ غير مؤكدة: <b>${queue.length - confirmed}</b>\n` +
+    `🔎 استفسارات جديدة: <b>${await newInquiries()}</b>\n` +
     `🔥 خلال ${REMIND_DAYS} أيام: <b>${soon}</b>\n📝 انتهى امتحانها ولم تُغلق: <b>${past}</b>\n${LINE}\n` +
     (queue[0] ? `⏭ <b>المستحق الآن:</b>\n${examText(queue[0])}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
     inline(
       [btn('⏭ الموعد المستحق', 'a:next'), btn('📥 الطلبات', 'a:pending')],
       [btn('🗓 كل المواعيد', 'a:queue'), btn('📊 ملف Excel', 'a:export')],
-      [btn('🏛 الفروع', 'a:branches'), btn('❔ الأوامر', 'a:help')],
+      [btn('🔎 استفسارات الطلاب', 'a:inquiries'), btn('🏛 الفروع', 'a:branches')],
+      [btn('❔ الأوامر', 'a:help')],
     ));
 }
 
@@ -280,6 +285,37 @@ async function queue(u) {
     (e) => `${mark(e)} ${esc(e.country)} – ${esc(e.city)}${e.students ? ` · 👥${e.students}` : ''}`));
 }
 
+// ───────────── استفسارات الطلاب ─────────────
+
+export const newInquiries = async () => db.inquiriesSince(await kv.get('inquiries_seen') ?? 0);
+const examState = (i) => {
+  if (!i.exam_status) return '❗️ غير مسجل عندنا';
+  if (i.exam_status !== 'active') return STATUS[i.exam_status];
+  return i.confirmed_at ? '🟢 مؤكد عندنا' : '⚪ مسجل وغير مؤكد';
+};
+const REQUEST = { pending: '⏳ بانتظار تأكيدك', approved: '✅ مؤكد', rejected: '❌ مرفوض' };
+
+async function inquiries(u) {
+  const all = await db.listInquiries();
+  const seen = await kv.get('inquiries_seen') ?? 0;
+  await kv.set('inquiries_seen', Math.floor(Date.now() / 1000));
+  if (!all.length) return send(u.id, '🔎 لا توجد استفسارات بعد.');
+  const SHOW = 25;
+  const line = (i) => `\u200F${i.last_at > seen ? '🔔 ' : ''}${i.username ? `@${esc(i.username)}` : esc(i.first_name)} · ` +
+    `${esc(i.city)} ${fmt(i.exam_date)}\n     ${examState(i)}${i.request_status ? ` · طلبه: ${REQUEST[i.request_status]}` : ''}` +
+    `${i.times > 1 ? ` · سأل ${i.times} مرات` : ''}`;
+  const section = (title, list) => [
+    `\n<b>${title} (${list.length})</b>`,
+    ...list.slice(0, SHOW).map(line),
+    ...(list.length > SHOW ? [`… و${list.length - SHOW} أخرى في /export`] : []),
+  ];
+  await sendLong(u.id, [
+    `🔎 <b>استفسارات الطلاب (${all.length})</b>`,
+    ...section('⭕ استفسر ولم يسجّل', all.filter((i) => !i.request_status)),
+    ...section('✅ استفسر وسجّل', all.filter((i) => i.request_status)),
+  ]);
+}
+
 async function branches(u) {
   const all = await db.branches();
   if (!all.length) return send(u.id, 'قائمة الفروع فارغة. أضف الفروع عبر /addbranch (الشرح في /help)');
@@ -307,6 +343,12 @@ async function exportXlsx(u) {
       header: ['رقم', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
       rows: (await db.exportExams()).map((e) => [e.id, e.country, e.city, date(e.exam_date), STATUS[e.status],
         e.confirmed_at ? 'مؤكد' : 'غير مؤكد', e.students, fmtTime(e.done_at)]),
+    },
+    {
+      name: 'الاستفسارات',
+      header: ['الاسم', 'اليوزر', 'البريد', 'الدولة', 'الفرع', 'التاريخ', 'الموعد عندنا', 'هل سجّل؟', 'عدد المرات', 'آخر استفسار'],
+      rows: (await db.listInquiries()).map((i) => [i.first_name, i.username && `@${i.username}`, i.email, i.country, i.city,
+        date(i.exam_date), examState(i), i.request_status ? `نعم: ${REQUEST[i.request_status]}` : 'لا', i.times, fmtTime(i.last_at)]),
     },
   ]);
   await api.sendDocument({
@@ -345,6 +387,7 @@ const ADMIN_COMMANDS = [
   ['done', '✅ انتهى الموعد، أرني القادم'],
   ['pending', '📥 طلبات بانتظار التأكيد'],
   ['queue', '🗓 كل المواعيد'],
+  ['inquiries', '🔎 استفسارات الطلاب'],
   ['add', '➕ إضافة مواعيد'],
   ['branches', '🏛 الفروع'],
   ['export', '📊 ملف Excel'],
@@ -402,6 +445,7 @@ const COMMANDS = {
   next: (u) => next(u),
   pending,
   queue,
+  inquiries,
   branches,
   export: exportXlsx,
   done: (u, arg) => {
@@ -433,7 +477,7 @@ const COMMANDS = {
   exam: (u, arg) => (/^\d{1,9}$/.test(arg) ? showExam(u, Number(arg)) : send(u.id, 'اكتب رقم الموعد من /queue، مثال: <code>/exam 12</code>')),
   drop: (u, arg) => dropExam(u, Number(arg || NaN)),
 };
-const VIEWS = { next: COMMANDS.next, pending, queue, export: exportXlsx, branches, help: COMMANDS.help };
+const VIEWS = { next: COMMANDS.next, pending, queue, inquiries, export: exportXlsx, branches, help: COMMANDS.help };
 
 /** يعيد false إذا لم يكن أمراً للأدمن، فيكمل كطالب عادي (للتجربة). */
 export async function adminMessage(u, text) {

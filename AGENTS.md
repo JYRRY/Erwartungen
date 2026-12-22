@@ -23,6 +23,8 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 - **A run is killed after 3 s of wall time** (measured, undocumented), with no error to the user. A DB
   write takes ~10 ms and an API call ~50-150 ms: batch rows with `json_each`, send in parallel
   (`sendBatch`), and move longer work into chained tasks.
+- Inquiries (`/frage`): never tell the asking student that another student confirmed the date. Only the
+  admin sees that (`/inquiries`). The bot must not claim to publish predictions; the channel does.
 - `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved.
 - Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.

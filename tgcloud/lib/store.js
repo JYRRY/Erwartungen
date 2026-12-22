@@ -255,6 +255,30 @@ export const claimFollowup = async (id) => (await db.run(sql`
   UPDATE requests SET followup_at = unixepoch() WHERE id = ${id} AND followup_at IS NULL`)).rowsAffected > 0;
 export const releaseFollowup = (id) => db.run(sql`UPDATE requests SET followup_at = NULL WHERE id = ${id}`);
 
+// ───────────── الاستفسارات ─────────────
+
+export const addInquiry = (studentId, branchId, date) => db.run(sql`
+  INSERT INTO inquiries (student_id, branch_id, exam_date, last_at) VALUES (${studentId}, ${branchId}, ${date}, unixepoch())
+  ON CONFLICT (student_id, branch_id, exam_date) DO UPDATE SET times = times + 1, last_at = unixepoch()`);
+export const hasInquired = async (studentId, branchId, date) => !!await db.get(sql`
+  SELECT 1 AS x FROM inquiries WHERE student_id = ${studentId} AND branch_id = ${branchId} AND exam_date = ${date}`);
+/** هل توجد مواعيد لم تُغلق بعد في نفس الفرع قبل هذا التاريخ؟ */
+export const hasEarlier = async (branchId, date) => !!await db.get(sql`
+  SELECT 1 AS x FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date} LIMIT 1`);
+export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inquiries WHERE last_at > ${unix}`);
+
+/** كل الاستفسارات، الأحدث أولاً. request_status فارغ = استفسر ولم يسجل هذا الموعد. */
+export const listInquiries = (limit = 5000) => db.all(sql`
+  SELECT i.*, s.username, s.first_name, s.email, b.country, b.city, e.status AS exam_status, e.confirmed_at,
+    (SELECT r.status FROM requests r LEFT JOIN exams x ON x.id = r.exam_id
+      WHERE r.student_id = i.student_id AND r.kind = 'new' AND r.status <> 'draft'
+        AND (r.exam_date = i.exam_date OR x.exam_date = i.exam_date)
+        AND (x.branch_id = i.branch_id OR (r.country = b.country AND r.city = b.city))
+      ORDER BY r.id DESC LIMIT 1) AS request_status
+  FROM inquiries i JOIN students s ON s.tg_id = i.student_id JOIN branches b ON b.id = i.branch_id
+  LEFT JOIN exams e ON e.branch_id = i.branch_id AND e.exam_date = i.exam_date
+  ORDER BY i.last_at DESC, i.id DESC LIMIT ${limit}`);
+
 // ───────────── التصدير ─────────────
 
 export const exportRequests = () => db.all(sql`

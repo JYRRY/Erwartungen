@@ -2,6 +2,7 @@
 import { kv, tasks } from 'sdk';
 import { REMIND_DAYS, REMIND_HOUR } from '../lib/config.js';
 import { addDays, hourNow, today } from '../lib/dates.js';
+import { newInquiries } from '../lib/admin.js';
 import { pendingCount, queue } from '../lib/store.js';
 import { examText, notifyAdmin } from '../lib/tg.js';
 
@@ -18,10 +19,12 @@ export default async function () {
 
   const exams = await queue();
   const pending = await pendingCount();
+  const asked = await newInquiries();
   const past = exams.filter((e) => e.exam_date < t);
   const soon = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS));
   const parts = [
     pending && `📥 <b>طلبات بانتظار تأكيدك: ${pending}</b> – /pending`,
+    asked && `🔎 <b>استفسارات جديدة: ${asked}</b> – /inquiries`,
     soon.length && `🔥 <b>توقعات مستحقة خلال ${REMIND_DAYS} أيام:</b>\n\n${list(soon)}`,
     past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أرسل /done:</b>\n\n${list(past)}`,
   ].filter(Boolean);

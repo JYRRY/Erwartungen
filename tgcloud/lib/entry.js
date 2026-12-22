@@ -1,7 +1,7 @@
 import { cache, kv } from 'sdk';
 import { touchStudent } from './store.js';
 import { getAdmin, trySend } from './tg.js';
-import { langOf, textsFor } from './i18n.js';
+import { LANGS, langOf, textsFor } from './i18n.js';
 
 /**
  * المدخل المشترك للرسائل والأزرار: محادثات خاصة فقط، كل تحديث مرة واحدة فقط، وحماية من الإغراق.
@@ -20,6 +20,6 @@ export async function run(from, chat, ctx, extra, fn) {
     await fn({ id: from.id, student, isAdmin, lang: langOf(student), t: textsFor(student), ...extra });
   } catch (e) {
     console.error(`update ${ctx.update?.update_id} failed:`, e);
-    await trySend(from.id, textsFor(student).error);
+    await trySend(from.id, student?.lang ? textsFor(student).error : Object.values(LANGS).map((t) => t.error).join('\n\n'));
   }
 }

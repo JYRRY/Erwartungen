@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
-import { BotApiError, calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
+import { BotApiError, cache, calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
 import onMessage from '../tgcloud/handlers/message.js';
 import onCallback from '../tgcloud/handlers/callback_query.js';
 import daily from '../tgcloud/tasks/daily.js';
@@ -52,6 +52,7 @@ async function register(id, { date = inDays(30), place = 'العراق - أرب�
   join2(id);
   await begin(id);
   await say(id, `user${id}@gmail.com`);
+  await press(id, 'new');
   if ((await db.all(sql`SELECT 1 FROM branches WHERE active = 1`)).length) await press(id, 'bx');
   await say(id, place);
   await say(id, date);
@@ -88,6 +89,8 @@ test('رحلة الطالب كاملة حتى التأكيد', async () => {
   }
   await say(5, 'Ahmad.B2@Gmail.com');
   assert.ok(sentTo(5).some((t) => t.includes('ahmad.b2@gmail.com')));
+  assert.match(last(5), /اختر ما تريد/);
+  await press(5, 'new');
   assert.match(last(5), /اكتب <b>الدولة/);               // قائمة الفروع فارغة ← كتابة يدوية
 
   await say(5, 'أربيل');
@@ -160,7 +163,7 @@ test('بدون يوزر: شرح ثم متابعة من نفس المكان', asy
   assert.match(calls.at(-1).text, /لم يظهر/);
   people.set(6, { username: 'new_user' });
   await press(6, 'ucheck');
-  assert.match(last(6), /الدولة/);
+  assert.match(last(6), /اختر ما تريد/);
   assert.equal((await db.get(sql`SELECT username FROM students WHERE tg_id = 6`)).username, 'new_user');
 });
 
@@ -248,6 +251,7 @@ test('المعهد ألغى الموعد', async () => {
 test('لا يمكن لطالب تغيير موعد غيره أو استخدام أوامر الأدمن', async () => {
   await register(5);
   join2(6);
+  await begin(6);
   await press(6, 'ok:1');
   await say(6, '/admin');
   await say(6, '/export');
@@ -414,6 +418,19 @@ test('الطالب الألماني لا يرى أي كلمة عربية في ك
   await press(8, 'ucheck');
   people.set(8, { username: 'hans_b2' });
   await press(8, 'ucheck');
+  await say(8, 'blabla');
+  assert.match(last(8), /nicht verstanden/);
+  await say(8, '/filialen');
+  assert.match(last(8), /<b>Irak<\/b>: Erbil/);
+  await say(8, '/faq');
+  for (let i = 0; i < de.faq.length; i++) await press(8, `f:${i}`);
+  await press(8, 'fl');
+  await say(8, '/frage');
+  await press(8, 'q:1:0');
+  await say(8, inDays(30));
+  assert.match(last(8), /Erbil[\s\S]*nicht eingetragen/);
+  await press(8, 'qx');
+  await press(8, 'new');
   assert.deepEqual(buttons(8).slice(0, 2).map((b) => b.text), ['Irak', 'Jordanien']);
   await press(8, 'c:1:0');
   await press(8, 'bx');
@@ -432,6 +449,7 @@ test('الطالب الألماني لا يرى أي كلمة عربية في ك
   assert.ok(card.includes('العراق') && card.includes('الألمانية') && !card.includes('➕'), card);
   await press(OWNER, 'rj:1:2');
   assert.match(last(8), /Das Datum stimmt nicht/);
+  cache.m.clear();                                            // حد 40 رسالة في الدقيقة لا يخص هذا الاختبار
   await say(8, '/status');
   assert.match(last(8), /Abgelehnt: Das Datum stimmt nicht/);
 
@@ -469,6 +487,7 @@ test('تبديل اللغة في منتصف الطلب يكمل من نفس ال
   join2(5);
   await press(5, 'sub');
   await say(5, 'a@gmail.com');
+  await press(5, 'new');
   await say(5, 'مصر - القاهرة');
   await say(5, '/deutsch');
   assert.match(last(5), /Wann ist deine Prüfung/);
@@ -478,6 +497,8 @@ test('تبديل اللغة في منتصف الطلب يكمل من نفس ال
 });
 
 test('النصوص العربية والألمانية بنفس المفاتيح', () => {
+  assert.equal(de.faq.length, ar.faq.length);
+  for (const [q, a] of [...ar.faq, ...de.faq]) assert.ok(q.length <= 45 && a.length < 1500, q);
   const shape = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) =>
     [k, Array.isArray(v) ? v.length : typeof v === 'object' ? shape(v) : typeof v]));
   assert.deepEqual(shape(de), shape(ar));
@@ -541,6 +562,93 @@ test('حذف موعد مؤكد بالخطأ يعيد طلبات طلابه إل�
   await press(OWNER, 'xx:1');
   await say(OWNER, '/exam 1');
   assert.match(last(OWNER), /لا يوجد موعد/);
+});
+
+test('اللغة أولاً: أي رسالة أو زر من شخص جديد يعرض اختيار اللغة فقط', async () => {
+  for (const m of ['hallo', '/termin', '/faq', '/export', { photo: [{ file_id: 'x' }] }]) {
+    await say(9, m);
+    assert.match(last(9), /اختر لغة البوت\nWähle deine Sprache/);
+  }
+  await press(9, 'ask');
+  assert.match(last(9), /Wähle deine Sprache/);
+  await press(9, 'lang:de');
+  join2(9);
+  await press(9, 'sub');
+  await say(9, 'x@gmail.com');
+  await say(9, 'was ist das?');
+  assert.match(last(9), /nicht verstanden/);
+});
+
+test('استفسار: كل الحالات، دون كشف أن طالباً آخر أكّد الموعد', async () => {
+  await say(OWNER, `/addbranch\nالعراق | أربيل\nالأردن | عمّان\nمصر | الدقي\nمصر | سوهاج`);
+  await register(5);                                          // أربيل بعد 30 يوماً
+  await press(OWNER, 'ok:1');
+  await say(OWNER, `/add\n${inDays(20)} | العراق | أربيل\n${inDays(20)} | مصر | الدقي`);
+  await say(OWNER, '/branches');
+
+  join2(6);
+  await begin(6);
+  await press(6, 'ask');                                       // أول مرة: نفس خطوات التسجيل
+  assert.match(last(6), /Gmail/);
+  await say(6, 'six@gmail.com');
+  await press(6, 'ask');
+  assert.match(last(6), /اختر <b>الدولة/);
+  const branch = async (city) => (await db.get(sql`SELECT id FROM branches WHERE city = ${city}`)).id;
+  const [erbil, dokki] = [await branch('أربيل'), await branch('الدقي')];
+  await press(6, `q:${dokki}:0`);
+  assert.match(last(6), /فرع Goethe/);                         // أكثر من فرع
+  await press(6, `q:${erbil}:0`);
+  assert.match(last(6), /أربيل[\s\S]*عن أي تاريخ/);            // فرع واحد: مباشرة للتاريخ
+  await say(6, '1.1.27');
+  assert.match(last(6), /غير مقبول/);
+
+  await say(6, { web_app_data: { data: inDays(30) } });        // مؤكد من طالب آخر وقبله موعد
+  assert.match(last(6), /تحلَّ بالصبر[\s\S]*أربيل[\s\S]*لم تسجّل هذا الموعد باسمك/);
+  assert.doesNotMatch(last(6), /مؤكد|يؤكد|تأكد|طالب آخر/);
+
+  const ask = async (id, b, d) => { await press(id, `qb:${b}`); await say(id, d); return last(id); };
+  assert.match(await ask(6, erbil, inDays(20)), /لم يتأكد عندنا بعد[\s\S]*لا توجد عندنا مواعيد قبل/);
+  assert.match(await ask(6, erbil, inDays(40)), /غير مسجل عندنا[\s\S]*تحلَّ بالصبر/);
+  assert.doesNotMatch(await ask(6, dokki, inDays(5)), /تحلَّ|لا توجد عندنا مواعيد قبل/);
+  assert.match(await ask(5, erbil, inDays(30)), /طلبك لهذا الموعد مسجل/);
+  await say(OWNER, '/done 2');
+  assert.match(await ask(6, erbil, inDays(20)), /انتهى العمل/);
+  assert.match(await ask(6, erbil, inDays(30)), /لا توجد عندنا مواعيد قبل/);
+
+  // من الاستفسار إلى التسجيل: الدليل فقط
+  await press(6, `reg:${erbil}:${addDays(today(), 30)}`);
+  assert.match(last(6), /أرفق الدليل/);
+  await pdf(6, 'six');
+  await press(6, 'submit');
+  assert.ok(sentTo(OWNER).some((t) => t.includes('استفسر هذا الطالب عن هذا الموعد')));
+  await press(6, `reg:${erbil}:${addDays(today(), 30)}`);
+  assert.match(last(6), /مسجل لديك من قبل/);
+
+  await say(OWNER, '/admin');
+  assert.match(last(OWNER), /استفسارات جديدة: <b>5</);
+  await press(OWNER, 'a:inquiries');
+  const [no, yes] = last(OWNER).split('استفسر وسجّل');
+  assert.match(no, /ولم يسجّل \(3\)/);
+  assert.match(yes, /\(2\)[\s\S]*@user6 · أربيل[\s\S]*🟢 مؤكد عندنا · طلبه: ⏳[\s\S]*سأل 2 مرات/);
+  await say(OWNER, '/admin');
+  assert.match(last(OWNER), /استفسارات جديدة: <b>0</);
+  await say(OWNER, '/export');
+});
+
+test('إلغاء الاستفسار لا يحذف طلباً غير مكتمل', async () => {
+  await say(OWNER, '/addbranch\nالعراق | أربيل');
+  join2(5);
+  await begin(5);
+  await say(5, 'a@gmail.com');
+  await press(5, 'new');
+  await press(5, 'b:1');
+  await say(5, inDays(9));
+  await press(5, 'qb:1');
+  await say(5, '/deutsch');
+  assert.match(last(5), /Um welches Datum/);
+  await say(5, '❌ إلغاء');
+  await press(5, 'resume');
+  assert.match(last(5), /Nachweis/);
 });
 
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {

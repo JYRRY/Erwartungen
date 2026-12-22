@@ -1,13 +1,13 @@
 // واجهة الطالب: الاشتراك ← البريد ← اليوزر ← الفرع ← التاريخ ← الدليل ← الإرسال
 import { api, kv, tasks } from 'sdk';
 import * as db from './store.js';
-import { HASH_MAX_MB, MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
+import { CHANNEL_LINK, HASH_MAX_MB, MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
 import { addDays, fmtLong, parseDate, today } from './dates.js';
 import { isPdf, sha256 } from './bytes.js';
 import { LANGS, reasonFor } from './i18n.js';
 import { esc } from './texts.js';
 import {
-  btn, cityName, countryName, edit, examText, inline, missingChannels, notifyAdmin, parseBranch, REMOVE_KEYBOARD, removeButtons, send,
+  btn, cityName, countryName, edit, examText, inline, link, missingChannels, notifyAdmin, parseBranch, REMOVE_KEYBOARD, removeButtons, send,
   webappUrl,
 } from './tg.js';
 
@@ -55,14 +55,15 @@ async function menu(u) {
   await send(u.id, u.t.menu(u.student.first_name), inline(
     draft ? [btn(u.t.b.resume, 'resume')] : [],
     [btn(u.t.b.new, 'new')],
+    [btn(u.t.b.ask, 'ask')],
     [btn(u.t.b.change, 'change')],
-    [btn(u.t.b.status, 'status'), btn(u.t.b.why, 'why')],
+    [btn(u.t.b.status, 'status'), btn(u.t.b.branches, 'branches')],
+    [btn(u.t.b.faq, 'faq'), btn(u.t.b.why, 'why')],
   ));
 }
 
 // ───────────── موعد جديد ─────────────
 
-/** إذا كان التسجيل ناقصاً يطلب الخطوة الناقصة، وإلا يبدأ موعداً جديداً مباشرة. */
 async function startNew(u) {
   if (!await ready(u)) return;
   if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, u.t.tooManyPending);
@@ -70,7 +71,7 @@ async function startNew(u) {
   await askCountry(u);
 }
 
-function pager(u, items, page, prefix, back) {
+function pager(u, items, page, prefix, back, other = 'bx') {
   items = items.toSorted((a, b) => (a.text < b.text ? -1 : 1));
   const shown = items.slice(page * PAGE, (page + 1) * PAGE);
   const rows = [];
@@ -79,7 +80,7 @@ function pager(u, items, page, prefix, back) {
     ...(page > 0 ? [btn(u.t.b.prev, `${prefix}:${page - 1}`)] : []),
     ...((page + 1) * PAGE < items.length ? [btn(u.t.b.next, `${prefix}:${page + 1}`)] : []),
   ]);
-  rows.push([btn(u.t.b.otherBranch, 'bx')], back ? [btn(u.t.b.backToCountries, back)] : []);
+  rows.push([btn(u.t.b.otherBranch, other)], back ? [btn(u.t.b.backToCountries, back)] : []);
   return inline(...rows);
 }
 
@@ -116,8 +117,13 @@ async function chooseBranch(u, country, city) {
 
 async function askDate(u, kind, prefix = '') {
   await db.setState(u.id, 'date');
+  await sendDateBox(u, (box) => prefix + u.t.askDate(kind === 'new', box));
+}
+
+/** رسالة مع زر صندوق التاريخ الكبير أسفل الشاشة. */
+async function sendDateBox(u, text) {
   const url = webappUrl(u.student);
-  await send(u.id, prefix + u.t.askDate(kind === 'new', !!url), {
+  await send(u.id, text(!!url), {
     keyboard: [
       ...(url ? [[{ text: u.t.b.openDate, web_app: { url } }]] : []),
       [{ text: u.t.b.cancel }],
@@ -127,13 +133,23 @@ async function askDate(u, kind, prefix = '') {
   });
 }
 
+/** يعيد التاريخ إذا كان مقبولاً، وإلا يشرح للطالب المشكلة. */
+async function checkDate(u, input) {
+  const date = parseDate(input);
+  const problem = !date ? u.t.badDate
+    : date < today() ? u.t.pastDate
+    : date > addDays(today(), MAX_DAYS_AHEAD) ? u.t.farDate : null;
+  if (!problem) return date;
+  await send(u.id, problem);
+}
+
 async function onDate(u, input) {
+  const askBranch = askedBranch(u);
+  if (askBranch) return onInquiryDate(u, askBranch, input);
   const draft = await db.getDraft(u.id);
   if (!draft?.city || draft.kind === 'cancel') return send(u.id, u.t.expired);
-  const date = parseDate(input);
-  if (!date) return send(u.id, u.t.badDate);
-  if (date < today()) return send(u.id, u.t.pastDate);
-  if (date > addDays(today(), MAX_DAYS_AHEAD)) return send(u.id, u.t.farDate);
+  const date = await checkDate(u, input);
+  if (!date) return;
   if (draft.kind === 'postpone' && (await db.getExam(draft.exam_id)).exam_date === date) return send(u.id, u.t.sameDate);
   if (draft.kind === 'new' && await db.alreadyRegistered(u.id, draft.country, draft.city, date)) {
     await db.discardDraft(u.id);
@@ -271,8 +287,104 @@ async function status(u) {
 
 const why = (u) => send(u.id, u.t.why);
 async function discard(u) {
+  if (askedBranch(u)) {                                    // إلغاء الاستفسار لا يحذف طلباً غير مكتمل
+    await db.setState(u.id, '');
+    return send(u.id, u.t.cancelled, REMOVE_KEYBOARD);
+  }
   await db.discardDraft(u.id);
   await send(u.id, u.t.cancelled, REMOVE_KEYBOARD);
+}
+
+// ───────────── الفروع والأسئلة الشائعة ─────────────
+
+async function showBranches(u) {
+  const all = (await db.branches()).map((b) => ({ country: countryName(b, u.lang), city: cityName(b, u.lang) }))
+    .sort((a, b) => (`${a.country}|${a.city}` < `${b.country}|${b.city}` ? -1 : 1));
+  if (!all.length) return send(u.id, u.t.noBranches);
+  const groups = Map.groupBy(all, (b) => b.country);
+  const text = [...groups].map(([country, list]) => `🌍 <b>${esc(country)}</b>: ${list.map((b) => esc(b.city)).join(u.lang === 'de' ? ', ' : '، ')}`);
+  await send(u.id, `${u.t.branchesTitle}\n\n${text.join('\n')}\n\n${u.t.branchesNote}`,
+    inline([btn(u.t.b.ask, 'ask')], [btn(u.t.b.new, 'new')]));
+}
+
+const faqList = (u) => inline(...u.t.faq.map(([question], i) => [btn(question, `f:${i}`)]));
+const showFaq = (u) => send(u.id, u.t.faqTitle, faqList(u));
+function showAnswer(u, i) {
+  const item = u.t.faq[i];
+  return item ? edit(u, `❓ <b>${esc(item[0])}</b>\n\n${item[1]}`, inline([btn(u.t.b.backToFaq, 'fl')])) : undefined;
+}
+
+// ───────────── استفسار عن موعد ─────────────
+
+/** أثناء الاستفسار تكون الخطوة "ask:<رقم الفرع>". */
+const askedBranch = (u) => Number(/^ask:(\d+)$/.exec(u.student.state)?.[1] ?? 0);
+
+async function startInquiry(u, page = 0, show = send) {
+  if (show === send && !await ready(u)) return;
+  const byCountry = new Map((await db.branches()).map((b) => [b.country, b]));
+  if (!byCountry.size) return send(u.id, u.t.noBranches);
+  const items = [...byCountry.values()].map((b) => btn(countryName(b, u.lang), `q:${b.id}:0`));
+  await show(show === send ? u.id : u, u.t.askCountry, pager(u, items, page, 'qp', null, 'qx'));
+}
+
+/** دولة فيها فرع واحد: ينتقل الطالب إلى التاريخ مباشرة. */
+async function inquiryCity(u, branchId, page) {
+  const picked = await db.getBranch(branchId);
+  if (!picked) return send(u.id, u.t.expired);
+  const cities = (await db.branches()).filter((b) => b.country === picked.country);
+  if (cities.length === 1) return inquiryDate(u, cities[0].id);
+  await edit(u, u.t.pickCity(countryName(picked, u.lang)),
+    pager(u, cities.map((b) => btn(cityName(b, u.lang), `qb:${b.id}`)), page, `q:${branchId}`, 'qp:0', 'qx'));
+}
+
+async function inquiryDate(u, branchId) {
+  const branch = await db.getBranch(branchId);
+  if (!branch) return send(u.id, u.t.expired);
+  await db.setState(u.id, `ask:${branchId}`);
+  await sendDateBox(u, (box) => `${examText(branch, u.lang)}\n\n${u.t.askInquiryDate(box)}`);
+}
+
+async function onInquiryDate(u, branchId, input) {
+  const date = await checkDate(u, input);
+  if (!date) return;
+  const branch = await db.getBranch(branchId);
+  await db.setState(u.id, '');
+  await db.addInquiry(u.id, branchId, date);
+  const [exam, mine, earlier] = await Promise.all([
+    db.findExam(branch.country, branch.city, date),
+    db.alreadyRegistered(u.id, branch.country, branch.city, date),
+    db.hasEarlier(branchId, date),
+  ]);
+  await send(u.id, u.t.dateSaved(fmtLong(date, u.lang)), REMOVE_KEYBOARD);
+
+  const title = examText({ ...branch, exam_date: date }, u.lang);
+  const again = [btn(u.t.b.askAgain, 'ask')];
+  if (exam?.status === 'done') return send(u.id, `${title}\n\n${u.t.inquiryDone}`, inline([link(u.t.b.channel, CHANNEL_LINK)], again));
+
+  // لا نكشف للطالب أن غيره أكّد الموعد: نطلب منه تسجيل موعده هو. الأدمن يرى الحقيقة في /inquiries
+  const known = exam?.status === 'active';
+  const parts = [title];
+  if (mine) parts.push(u.t.inquiryYours);
+  else if (!known) parts.push(u.t.inquiryUnknown);
+  else if (!exam.confirmed_at) parts.push(u.t.inquiryUnconfirmed);
+  const city = cityName(branch, u.lang);
+  if (earlier) parts.push(u.t.inquiryWait(city));
+  else if (known || mine) parts.push(u.t.inquiryNext(city));
+  if (!mine && known && exam.confirmed_at) parts.push(u.t.inquiryNotYours);
+  await send(u.id, parts.join('\n\n'), inline(mine ? [] : [btn(u.t.b.register, `reg:${branchId}:${date}`)], again));
+}
+
+/** من الاستفسار إلى التسجيل: الفرع والتاريخ معروفان، ويبقى الدليل فقط. */
+async function registerFromInquiry(u, branchId, date) {
+  if (!await ready(u)) return;
+  const branch = await db.getBranch(branchId);
+  if (!branch || !/^\d{4}-\d\d-\d\d$/.test(date) || date < today()) return send(u.id, u.t.expired);
+  if (await db.alreadyRegistered(u.id, branch.country, branch.city, date)) return send(u.id, u.t.duplicate);
+  if (await db.pendingOf(u.id) >= MAX_PENDING) return send(u.id, u.t.tooManyPending);
+  const draft = await db.createDraft(u.id, 'new');
+  await db.setDraftBranch(draft.id, branch.country, branch.city);
+  await db.setDraftDate(draft.id, date);
+  await askProof(u, 'new');
 }
 
 // ───────────── اللغة ─────────────
@@ -293,23 +405,28 @@ async function setLanguage(u, lang) {
       scope: { type: 'chat', chat_id: u.id },
     }).catch((e) => console.warn(`setMyCommands failed: ${e.description ?? e.message}`));
   }
-  const draft = await db.getDraft(u.id);
   if (!await ready(u)) return;
+  if (askedBranch(u)) return inquiryDate(u, askedBranch(u));
+  const draft = await db.getDraft(u.id);
   await (draft ? resume(u, draft) : menu(u));
 }
 
 // ───────────── التوجيه ─────────────
 
+async function start(u) {
+  if (await ready(u)) await menu(u);
+}
+
 const COMMANDS = {
-  start: async (u) => {
-    if (!u.student.lang) return pickLanguage(u);
-    if (await ready(u)) await menu(u);
-  },
+  start,
   arabic: (u) => setLanguage(u, 'ar'),
   deutsch: (u) => setLanguage(u, 'de'),
   termin: startNew,
   change: startChange,
   status,
+  frage: (u) => startInquiry(u),
+  filialen: showBranches,
+  faq: showFaq,
   warum: why,
   email: async (u) => {
     await db.setState(u.id, 'email');
@@ -318,6 +435,8 @@ const COMMANDS = {
 };
 
 export async function studentMessage(u, message) {
+  // قبل أي شيء: اللغة. هكذا لا يصل رد بالعربية لمن لا يفهمها
+  if (!u.student.lang && !/^\/(arabic|deutsch)\b/.test(message.text ?? '')) return pickLanguage(u);
   if (message.web_app_data) return onDate(u, message.web_app_data.data);
   if (message.document || message.photo) return onFile(u, message);
   const text = message.text?.trim();
@@ -326,6 +445,7 @@ export async function studentMessage(u, message) {
   if (command) return (COMMANDS[command] ?? (() => send(u.id, u.t.fallback)))(u);
   if (Object.values(LANGS).some((t) => t.b.cancel === text)) return discard(u);
 
+  if (askedBranch(u)) return onDate(u, text);
   switch (u.student.state) {
     case 'email': return onEmail(u, text.toLowerCase());
     case 'branch': {
@@ -351,23 +471,27 @@ async function onEmail(u, email) {
   await send(u.id, u.t.emailSaved(email));
   const draft = await db.getDraft(u.id);
   if (draft) await resume(u, draft);
-  else if (first) await startNew(u);
+  else if (first) await start(u);
 }
 
 export async function studentCallback(u, data) {
+  if (!u.student.lang && !data.startsWith('lang:')) {
+    await answer(u);
+    return pickLanguage(u);
+  }
   // هذان الزران قد يجيبان بنافذة منبثقة، لذلك يردان بنفسيهما
   if (data === 'sub') {
     const missing = await missingChannels(u.id).catch(() => []);
     if (missing.length) return answer(u, u.t.notSubscribed);
     await answer(u);
-    return u.student.email && u.student.username ? COMMANDS.start(u) : startNew(u);
+    return start(u);
   }
   if (data === 'ucheck') {
     if (!u.student.username) return answer(u, u.t.usernameStillMissing);
     await answer(u);
     await send(u.id, u.t.usernameSaved(u.student.username));
     const draft = await db.getDraft(u.id);
-    if (!draft) return startNew(u);
+    if (!draft) return start(u);
     return await ready(u) ? resume(u, draft) : undefined;
   }
 
@@ -381,6 +505,16 @@ export async function studentCallback(u, data) {
     case 'change': return startChange(u);
     case 'status': return status(u);
     case 'why': return why(u);
+    case 'branches': return showBranches(u);
+    case 'faq': return showFaq(u);
+    case 'fl': return edit(u, u.t.faqTitle, faqList(u));
+    case 'f': return showAnswer(u, id);
+    case 'ask': return startInquiry(u);
+    case 'qp': return startInquiry(u, id, edit);
+    case 'q': return inquiryCity(u, id, Number(b));
+    case 'qb': return inquiryDate(u, id);
+    case 'qx': return send(u.id, u.t.askBranchMissing, inline([btn(u.t.b.new, 'new')], [btn(u.t.b.branches, 'branches')]));
+    case 'reg': return registerFromInquiry(u, id, b);
     case 'submit': return submit(u);
     case 'resume': return resume(u, await db.getDraft(u.id));
     case 'discard': return discard(u);

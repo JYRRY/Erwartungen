@@ -10,7 +10,7 @@ export const students = table('students', {
   firstName: text('first_name'),
   email:     text('email'),
   lang:      text('lang'),                          // ar / de، فارغ = لم يختر بعد
-  state:     text('state').notNull().default(''),   // الخطوة الحالية: email / branch / date / proof
+  state:     text('state').notNull().default(''),   // الخطوة: email / branch / date / proof / ask:<فرع>
   draftId:   integer('draft_id'),                   // الطلب الذي يعبئه الآن
   createdAt: createdAt(),
   updatedAt: integer('updated_at'),
@@ -72,4 +72,18 @@ export const proofs = table('proofs', {
 }, (t) => ({
   byRequest: index('idx_proofs_request').on(t.requestId),
   bySha:     index('idx_proofs_sha').on(t.sha256),
+}));
+
+// استفسارات الطلاب عن موعد: صف واحد لكل طالب + فرع + تاريخ
+export const inquiries = table('inquiries', {
+  id:        integer('id').primaryKey({ autoIncrement: true }),
+  studentId: integer('student_id').notNull(),
+  branchId:  integer('branch_id').notNull(),
+  examDate:  text('exam_date').notNull(),
+  times:     integer('times').notNull().default(1),
+  lastAt:    integer('last_at').notNull(),
+  createdAt: createdAt(),
+}, (t) => ({
+  uq:   unique('uq_inquiries').on(t.studentId, t.branchId, t.examDate),
+  last: index('idx_inquiries_last').on(t.lastAt),
 }));
