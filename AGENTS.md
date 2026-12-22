@@ -23,8 +23,7 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 - **A run is killed after 3 s of wall time** (measured, undocumented), with no error to the user. A DB
   write takes ~10 ms and an API call ~50-150 ms: batch rows with `json_each`, send in parallel
   (`sendBatch`), and move longer work into chained tasks.
-- `cloudflare/` is an unused fallback host: an adapter for the part of `sdk` this bot uses. Its `/setup`
-  page takes the webhook away from Telegram. Keep `npm run test:cloudflare` passing while it exists.
+- `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved.
 - Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.
 

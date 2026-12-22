@@ -32,6 +32,7 @@ export const exams = table('exams', {
   branchId:  integer('branch_id').notNull(),
   examDate:  text('exam_date').notNull(),           // YYYY-MM-DD
   status:    text('status').notNull().default('active'), // active / done / postponed / cancelled
+  confirmedAt: integer('confirmed_at'),            // فارغ = أضافه الأدمن ولم يثبته أي طالب بدليل بعد
   doneAt:    integer('done_at'),
   createdAt: createdAt(),
 }, (t) => ({

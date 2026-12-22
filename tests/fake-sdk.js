@@ -1,8 +1,8 @@
 // محاكي صغير لمنصة Telegram Serverless: SQLite حقيقية + Bot API وهمية تسجل كل ما يُرسل
 import { DatabaseSync } from 'node:sqlite';
-import { compile } from '../cloudflare/sqlite.js';
+import { compile } from './sqlite.js';
 
-export * from '../cloudflare/sqlite.js';
+export * from './sqlite.js';
 
 let sqlite;
 const query = (q) => {

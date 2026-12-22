@@ -7,7 +7,7 @@ import { examText, notifyAdmin } from '../lib/tg.js';
 
 const MAX = 12;
 const list = (items) =>
-  items.slice(0, MAX).map((e) => examText(e) + (e.students ? ` · 👥${e.students}` : '')).join('\n\n') +
+  items.slice(0, MAX).map((e) => `${examText(e)} ${e.confirmed_at ? '🟢' : '⚪'}` + (e.students ? ` · 👥${e.students}` : '')).join('\n\n') +
   (items.length > MAX ? `\n\n… و${items.length - MAX} أخرى في /queue` : '');
 
 export default async function () {

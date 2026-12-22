@@ -64,6 +64,24 @@ export async function sendRequestCard(r) {
     decideButtons(r.id, s.username));
 }
 
+const mark = (e) => (e.confirmed_at ? '🟢' : '⚪');
+
+/** هل كان هذا الموعد مسجلاً لدينا قبل طلب الطالب؟ */
+async function registeredNote(e) {
+  if (!e) return '🔎 <b>هذا الموعد غير مسجل عندنا.</b> تأكد منه على موقع Goethe.';
+  if (e.status === 'cancelled') return '⚠️ <b>هذا الموعد مسجل عندنا كموعد ألغاه المعهد.</b>';
+  if (e.status === 'postponed') return '⚠️ <b>هذا الموعد مسجل عندنا كموعد أجّله المعهد.</b>';
+  const done = e.status === 'done' ? ' (وأُغلق عبر /done)' : '';
+  if (!e.confirmed_at) return `📌 <b>هذا الموعد مسجل عندنا وغير مؤكد بعد</b>${done}.`;
+  return `🟢 <b>هذا الموعد مسجل ومؤكد عندنا من قبل</b>${done}. الطلاب المؤكدون: ${(await db.examStudents(e.id)).length}`;
+}
+/** نفس المعلومة بعد الضغط على تأكيد. */
+function confirmedNote(before) {
+  if (!before) return '➕ لم يكن هذا الموعد مسجلاً عندنا، وأُضيف الآن كموعد مؤكد.';
+  if (before.confirmed_at) return '🟢 كان هذا الموعد مؤكداً من قبل، وأُضيف إليه هذا الطالب.';
+  return '📌 هذا الموعد كان مسجلاً عندنا، والآن تم تأكيده.';
+}
+
 /** تنبيهات تساعد على كشف المواعيد الوهمية. */
 async function warnings(r, proofs) {
   const notes = [];
@@ -83,8 +101,7 @@ async function warnings(r, proofs) {
   if (!known?.active) {
     notes.push('➕ هذا الفرع ليس في قائمتك. إذا أكدت الطلب سيُضاف إليها.');
   }
-  const same = (await db.queue()).find((e) => e.exam_date === r.exam_date && e.country === known?.country && e.city === known?.city);
-  if (same) notes.push(`✅ هذا الموعد موجود لديك من قبل (الطلاب المؤكدون: ${same.students}).`);
+  notes.push(await registeredNote(await db.findExam(r.country, r.city, r.exam_date)));
   return notes;
 }
 
@@ -98,7 +115,7 @@ async function alreadyHandled(u, id) {
 async function approve(u, id) {
   const result = await db.approveRequest(id);
   if (!result) return alreadyHandled(u, id);
-  const { request: r, oldExamId } = result;
+  const { request: r, oldExamId, before } = result;
   const row = await db.getExam(r.exam_id);
   const exam = examText(row);
   const s = await db.getStudent(r.student_id);
@@ -109,7 +126,8 @@ async function approve(u, id) {
     kind: r.kind, examId: r.exam_id, oldExamId: r.kind === 'postpone' ? oldExamId : null, except: r.student_id,
   });
   await edit(u, `✅ <b>تم تأكيد الطلب ${num(id)}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
-    (reached ? '📨 وصلت رسالة التأكيد للطالب.' : '⚠️ لم تصل الرسالة للطالب (ربما حظر البوت).') + others);
+    (reached ? '📨 وصلت رسالة التأكيد للطالب.' : '⚠️ لم تصل الرسالة للطالب (ربما حظر البوت).') + others +
+    (r.kind === 'new' ? `\n${confirmedNote(before)}` : ''));
 }
 
 /** الإشعارات تُرسل في الخلفية على دفعات (tasks/notify.js). */
@@ -136,10 +154,12 @@ async function panel(u) {
   const queue = await db.queue();
   const t = today();
   const past = queue.filter((e) => e.exam_date < t).length;
+  const confirmed = queue.filter((e) => e.confirmed_at).length;
   const soon = queue.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS)).length;
   await send(u.id,
     `🛠 <b>لوحة التحكم – JYRY ERWARTUNGEN</b>\n${LINE}\n` +
     `📥 طلبات بانتظار تأكيدك: <b>${await db.pendingCount()}</b>\n🗓 مواعيد قادمة: <b>${queue.length - past}</b>\n` +
+    `🟢 مؤكدة: <b>${confirmed}</b>  ⚪ غير مؤكدة: <b>${queue.length - confirmed}</b>\n` +
     `🔥 خلال ${REMIND_DAYS} أيام: <b>${soon}</b>\n📝 انتهى امتحانها ولم تُغلق: <b>${past}</b>\n${LINE}\n` +
     (queue[0] ? `⏭ <b>المستحق الآن:</b>\n${examText(queue[0])}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
     inline(
@@ -149,18 +169,66 @@ async function panel(u) {
     ));
 }
 
-async function next(u, prefix = '', undoId = null) {
-  const [e] = await db.queue(1);
-  const undo = undoId ? [btn('↩️ تراجع', `undo:${undoId}`)] : [];
-  if (!e) return send(u.id, `${prefix}🎉 لا توجد مواعيد أخرى في القائمة.`, inline(undo));
+/** تفاصيل موعد: المكان والتاريخ وحالة التأكيد والطلاب. */
+async function examDetails(e) {
   const students = await db.examStudents(e.id);
   const names = students.slice(0, 40).map((s) =>
     s.username ? `@${esc(s.username)}` : `<a href="tg://user?id=${s.tg_id}">${esc(s.first_name)}</a>`);
   if (students.length > 40) names.push(`و${students.length - 40} آخرون`);
+  return `${examText(e)}\n${e.confirmed_at ? '🟢 مؤكد بدليل من طالب' : '⚪ غير مؤكد: لم يرسل أي طالب دليلاً بعد'}\n` +
+    `🔢 رقم الموعد: ${e.id}\n👥 الطلاب المؤكدون: ${names.join('، ') || 'لا يوجد'}`;
+}
+
+async function next(u, prefix = '', undoId = null) {
+  const [e] = await db.queue(1);
+  const undo = undoId ? [btn('↩️ تراجع', `undo:${undoId}`)] : [];
+  if (!e) return send(u.id, `${prefix}🎉 لا توجد مواعيد أخرى في القائمة.`, inline(undo));
+  const past = e.exam_date < today();
   await send(u.id,
-    `${prefix}⏭ <b>الموعد القادم المستحق</b>\n${LINE}\n${examText(e)}\n🔢 رقم الموعد: ${e.id}\n` +
-    `👥 الطلاب المؤكدون: ${names.join('، ') || 'لا يوجد'}\n\n📣 أنزل توقعات هذا الموعد في القناة.`,
+    `${prefix}⏭ <b>${past ? 'موعد انتهى امتحانه ولم يُغلق' : 'الموعد القادم المستحق'}</b>\n${LINE}\n${await examDetails(e)}\n\n` +
+    (past ? '📝 خذ تجارب الطلاب إن وُجدت، ثم أغلق الموعد.' : '📣 أنزل توقعات هذا الموعد في القناة.'),
     inline([btn('✅ تم الانتهاء، أرني القادم', `done:${e.id}`)], undo));
+}
+
+const STATUS = { active: 'قادم', done: '🏁 انتهى', postponed: '🔄 تأجل', cancelled: '🚫 ألغاه المعهد' };
+
+/** /exam 12: كل ما يمكن فعله بموعد واحد */
+async function showExam(u, id) {
+  const e = await db.getExam(id);
+  if (!e) return send(u.id, `لا يوجد موعد برقم ${id}. الأرقام في /queue`);
+  const active = e.status === 'active';
+  await send(u.id, `🗂 <b>الموعد ${e.id}</b>${active ? '' : ` – ${STATUS[e.status]}`}\n${LINE}\n${await examDetails(e)}` +
+    (active ? `\n\n📅 لتغيير التاريخ: <code>/move ${e.id} ${fmt(e.exam_date)}</code> (اكتب التاريخ الجديد)` : ''),
+  inline(
+    active ? [btn('✅ انتهى', `done:${id}`), btn('🚫 ألغاه المعهد', `xd:${id}`)] : [],
+    [btn('🗑 حذف (سُجل بالخطأ)', `xx:${id}`)],
+  ));
+}
+
+/** يسأل قبل الإلغاء أو الحذف، ويوضح ماذا سيحدث للطلاب. */
+async function askExam(u, id, remove) {
+  const e = await db.getExam(id);
+  if (!e) return send(u.id, `لا يوجد موعد برقم ${id}.`);
+  const n = (await db.examStudents(id)).length;
+  const effect = remove
+    ? (n ? `طلبات ${n} من الطلاب ستعود إلى /pending لتقرر من جديد. لن يصلهم أي إشعار الآن.` : 'لا يوجد طلاب مؤكدون لهذا الموعد.')
+    : (n ? `سيصل إشعار الإلغاء إلى ${n} من الطلاب.` : 'لا يوجد طلاب لإشعارهم.');
+  await send(u.id, `${remove ? '🗑 <b>حذف هذا الموعد نهائياً؟</b>' : '🚫 <b>المعهد ألغى هذا الموعد؟</b>'}\n\n${examText(e)}\n\n${effect}`,
+    inline([btn(remove ? '🗑 نعم، احذف' : '🚫 نعم، ألغِ', `${remove ? 'xxy' : 'xdy'}:${id}`), btn('↩️ لا', 'xn')]));
+}
+async function dropExam(u, id) {
+  const e = await activeExam(u, id);
+  if (!e) return;
+  await db.cancelExam(e.id);
+  const others = await notifyOthers({ kind: 'cancel', examId: e.id });
+  await send(u.id, `🚫 <b>أُلغي:</b>\n${examText(e)}${others}`);
+}
+async function deleteExam(u, id) {
+  const e = await db.getExam(id);
+  if (!e) return send(u.id, `لا يوجد موعد برقم ${id}.`);
+  const n = (await db.examStudents(id)).length;
+  await db.deleteExam(id);
+  await send(u.id, `🗑 <b>حُذف:</b>\n${examText(e)}${n ? `\n\n📥 عادت ${n} من الطلبات إلى /pending` : ''}`);
 }
 
 async function done(u, id) {
@@ -207,9 +275,9 @@ function grouped(title, items, heading, line) {
 async function queue(u) {
   const exams = await db.queue();
   if (!exams.length) return send(u.id, 'لا توجد مواعيد. أضف مواعيد عبر /add');
-  await sendLong(u.id, grouped(`🗓 <b>المواعيد (${exams.length})</b>`, exams,
+  await sendLong(u.id, grouped(`🗓 <b>المواعيد (${exams.length})</b>\n🟢 مؤكد  ⚪ غير مؤكد\nلتعديل موعد أو حذفه: <code>/exam</code> ثم رقمه`, exams,
     (e) => `📅 <b>${fmtLong(e.exam_date)}</b> – ${relative(e.exam_date)}`,
-    (e) => `${esc(e.country)} – ${esc(e.city)}${e.students ? ` · 👥${e.students}` : ''}`));
+    (e) => `${mark(e)} ${esc(e.country)} – ${esc(e.city)}${e.students ? ` · 👥${e.students}` : ''}`));
 }
 
 async function branches(u) {
@@ -224,7 +292,6 @@ async function exportXlsx(u) {
   const date = (d) => (d ? fmt(d) : '');
   const kind = { new: 'تسجيل', postpone: 'تأجيل', cancel: 'إلغاء' };
   const status = { pending: 'قيد المراجعة', approved: 'مؤكد', rejected: 'مرفوض' };
-  const examStatus = { active: 'قادم', done: 'انتهى', postponed: 'تأجل', cancelled: 'ألغاه المعهد' };
   const bytes = buildXlsx([
     {
       name: 'الطلبات',
@@ -232,14 +299,14 @@ async function exportXlsx(u) {
         'التاريخ الحالي', 'حالة الموعد', 'عدد الأدلة', 'وقت الإرسال', 'وقت القرار', 'سبب الرفض'],
       rows: (await db.exportRequests()).map((r) => [r.id, kind[r.kind], status[r.status], r.first_name,
         r.username && `@${r.username}`, r.email, String(r.student_id), r.real_country, r.real_city, date(r.exam_date),
-        date(r.current_exam_date), examStatus[r.exam_status], r.proofs, fmtTime(r.submitted_at), fmtTime(r.decided_at),
+        date(r.current_exam_date), STATUS[r.exam_status], r.proofs, fmtTime(r.submitted_at), fmtTime(r.decided_at),
         r.reject_reason]),
     },
     {
       name: 'المواعيد',
-      header: ['رقم', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'الطلاب المؤكدون', 'وقت الإنهاء'],
-      rows: (await db.exportExams()).map((e) => [e.id, e.country, e.city, date(e.exam_date), examStatus[e.status],
-        e.students, fmtTime(e.done_at)]),
+      header: ['رقم', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
+      rows: (await db.exportExams()).map((e) => [e.id, e.country, e.city, date(e.exam_date), STATUS[e.status],
+        e.confirmed_at ? 'مؤكد' : 'غير مؤكد', e.students, fmtTime(e.done_at)]),
     },
   ]);
   await api.sendDocument({
@@ -251,7 +318,7 @@ async function exportXlsx(u) {
 }
 
 /** يعالج أوامر متعددة الأسطر دفعة واحدة، ويعرض الأسطر الخاطئة بدلاً من تجاهلها. */
-async function eachLine(u, input, usage, parse, save) {
+async function eachLine(u, input, usage, parse, save, note = '') {
   const lines = input.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return send(u.id, usage);
   const parsed = lines.map(parse);
@@ -259,7 +326,7 @@ async function eachLine(u, input, usage, parse, save) {
   const bad = lines.filter((_, i) => !parsed[i]);
   if (good.length) await save(good);
   await sendLong(u.id, [
-    `✅ تم حفظ: <b>${good.length}</b>`,
+    `✅ تم حفظ: <b>${good.length}</b>${good.length ? note : ''}`,
     ...(bad.length ? [`❌ أسطر لم أفهمها (${bad.length}):`, ...bad.map((l) => `<code>${esc(l)}</code>`), `\n${usage}`] : []),
   ]);
 }
@@ -310,7 +377,7 @@ async function setup(u) {
     step('مشرف في JYRY GROUP', () => mustBeAdmin(CHANNEL)),
     step('مشرف في JYRY DISKUSSION', async () => mustBeAdmin(await discussionId())),
   ]);
-  report.push(await webappUrl() ? '✅ صندوق التاريخ' : '⚠️ صندوق التاريخ غير مفعّل بعد');
+  report.push(webappUrl() ? '✅ صندوق التاريخ' : '⚠️ صندوق التاريخ غير مفعّل بعد');
   await send(u.id, `⚙️ <b>فحص الإعدادات</b>\n\n${report.join('\n')}\n\nلوحة التحكم: /admin`);
 }
 
@@ -346,7 +413,7 @@ const COMMANDS = {
     const date = m && parseDate(m[1]);
     const b = m && parseBranch(m[2]);
     return date && b && [date, ...b];
-  }, db.addExams),
+  }, db.addExams, '\n⚪ الجديد منها غير مؤكد حتى يرسل طالب دليلاً وتقبله.'),
   addbranch: (u, arg) => eachLine(u, arg, BRANCH_USAGE, parseBranchNames, db.addBranches),
   delbranch: async (u, arg) => {
     const b = /^\d{1,9}$/.test(arg) ? await db.hideBranch(Number(arg)) : null;
@@ -363,13 +430,8 @@ const COMMANDS = {
     const others = await notifyOthers({ kind: 'postpone', examId, oldExamId: e.id });
     await send(u.id, `🔄 <b>تم التأجيل</b> من ${fmt(e.exam_date)} إلى:\n${examText({ ...e, exam_date: date })}${others}`);
   },
-  drop: async (u, arg) => {
-    const e = await activeExam(u, Number(arg || NaN));
-    if (!e) return;
-    await db.cancelExam(e.id);
-    const others = await notifyOthers({ kind: 'cancel', examId: e.id });
-    await send(u.id, `🚫 <b>أُلغي:</b>\n${examText(e)}${others}`);
-  },
+  exam: (u, arg) => (/^\d{1,9}$/.test(arg) ? showExam(u, Number(arg)) : send(u.id, 'اكتب رقم الموعد من /queue، مثال: <code>/exam 12</code>')),
+  drop: (u, arg) => dropExam(u, Number(arg || NaN)),
 };
 const VIEWS = { next: COMMANDS.next, pending, queue, export: exportXlsx, branches, help: COMMANDS.help };
 
@@ -391,6 +453,11 @@ export async function adminCallback(u, data) {
       await removeButtons(u);
       await next(u, await db.setExamDone(id, false) ? '↩️ تم التراجع.\n\n' : '');
     },
+    xd: () => askExam(u, id, false),
+    xx: () => askExam(u, id, true),
+    xdy: async () => { await removeButtons(u); await dropExam(u, id); },
+    xxy: async () => { await removeButtons(u); await deleteExam(u, id); },
+    xn: () => removeButtons(u),
     ok: () => approve(u, id),
     no: () => edit(u, `الطلب ${num(id)}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
       inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])),

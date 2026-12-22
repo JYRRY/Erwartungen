@@ -81,11 +81,8 @@ export async function notifyAdmin(text, markup) {
   return admin ? trySend(admin.id, text, markup) : false;
 }
 
-/** عنوان صندوق التاريخ بلغة الطالب، أو null. على Cloudflare تسجله صفحة /setup تلقائياً. */
-export async function webappUrl(student) {
-  const url = WEBAPP_URL || await kv.get('webapp_url');
-  return url && `${url}?lang=${langOf(student)}`;
-}
+/** عنوان صندوق التاريخ بلغة الطالب، أو فارغ إذا لم يُضبط WEBAPP_URL. */
+export const webappUrl = (student) => WEBAPP_URL && `${WEBAPP_URL}?lang=${langOf(student)}`;
 
 // ───────────── الاشتراك ─────────────
 /** رابط قناة المناقشة خاص، لذلك نأخذ رقمها من القناة الرئيسية المرتبطة بها. */

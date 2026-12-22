@@ -5,6 +5,7 @@ import { sql } from 'sdk/db';
 
 const rows = async (q) => (await db.run(q)).rows;
 const first = async (q) => (await rows(q))[0] ?? null;
+const now = () => Math.floor(Date.now() / 1000);
 const count = async (q) => (await db.get(q)).n;
 
 // ───────────── الطلاب ─────────────
@@ -129,21 +130,22 @@ export const rejectRequest = (id, reason) => first(sql`
   UPDATE requests SET status = 'rejected', reject_reason = ${reason}, decided_at = unixepoch()
   WHERE id = ${id} AND status = 'pending' RETURNING *`);
 
-/** تأكيد الأدمن. يعيد { request, oldExamId } أو null إذا عولج الطلب من قبل. */
+/** تأكيد الأدمن. before: الموعد كما كان مسجلاً قبل التأكيد. يعيد { request, oldExamId, before } أو null إذا عولج الطلب من قبل. */
 export async function approveRequest(id) {
   const r = await getRequest(id);
   if (r?.status !== 'pending') return null;
   const oldExamId = r.exam_id;
+  const before = r.kind === 'new' ? await findExam(r.country, r.city, r.exam_date) : null;
   let examId = r.exam_id;
   if (r.kind === 'new') {
     const [key] = await addBranches([[r.country, r.city]]);
     const { id } = await db.get(sql`SELECT id FROM branches WHERE key = ${key}`);
-    examId = await upsertExam(id, r.exam_date);
+    examId = await upsertExam(id, r.exam_date, now());
   } else if (r.kind === 'postpone') examId = await moveExam(r.exam_id, r.exam_date, id);
   else await cancelExam(r.exam_id);
   const request = await first(sql`UPDATE requests SET status = 'approved', exam_id = ${examId}, decided_at = unixepoch()
     WHERE id = ${id} AND status = 'pending' RETURNING *`);
-  return request && { request, oldExamId };
+  return request && { request, oldExamId, before };
 }
 
 export const studentRequests = (studentId) => db.all(sql`
@@ -153,8 +155,14 @@ export const studentRequests = (studentId) => db.all(sql`
 
 // ───────────── المواعيد ─────────────
 
+/** الموعد المسجل لهذا الفرع والتاريخ مهما كانت حالته، أو null. */
+export async function findExam(country, city, date) {
+  const b = await findBranch(country, city);
+  const e = b && await db.get(sql`SELECT id FROM exams WHERE branch_id = ${b.id} AND exam_date = ${date}`);
+  return e ? getExam(e.id) : null;
+}
 export const getExam = (id) => db.get(sql`
-  SELECT e.id, e.exam_date, e.status, b.country, b.city, b.country_de, b.city_de
+  SELECT e.id, e.exam_date, e.status, e.confirmed_at, b.country, b.city, b.country_de, b.city_de
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
@@ -165,7 +173,7 @@ export const changeableExams = (studentId, since) => db.all(sql`
     AND e.status = 'active' AND e.exam_date >= ${since} ORDER BY e.exam_date, e.id`);
 
 export const queue = (limit = 2000) => db.all(sql`
-  SELECT e.id, e.exam_date, e.status, b.country, b.city,
+  SELECT e.id, e.exam_date, e.status, e.confirmed_at, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r
       WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
   FROM exams e JOIN branches b ON b.id = e.branch_id
@@ -193,17 +201,19 @@ export async function addExams(list) {
 }
 
 /** موعد انتهى (done) لا يعود إلى القائمة إذا سجّله طالب متأخر. */
-async function upsertExam(branchId, date) {
-  const e = await first(sql`INSERT INTO exams (branch_id, exam_date) VALUES (${branchId}, ${date})
+async function upsertExam(branchId, date, confirmedAt = null) {
+  const e = await first(sql`INSERT INTO exams (branch_id, exam_date, confirmed_at) VALUES (${branchId}, ${date}, ${confirmedAt})
     ON CONFLICT (branch_id, exam_date) DO UPDATE
-      SET status = CASE WHEN exams.status = 'done' THEN 'done' ELSE 'active' END RETURNING id`);
+      SET status = CASE WHEN exams.status = 'done' THEN 'done' ELSE 'active' END,
+        confirmed_at = COALESCE(exams.confirmed_at, excluded.confirmed_at) RETURNING id`);
   return e.id;
 }
 
 /** ينقل الموعد وكل طلابه إلى التاريخ الجديد، ويعيد رقم الموعد الجديد. */
 export async function moveExam(examId, date, requestId = 0) {
-  const { branch_id } = await db.get(sql`SELECT branch_id FROM exams WHERE id = ${examId}`);
-  const target = await upsertExam(branch_id, date);
+  const old = await db.get(sql`SELECT branch_id, confirmed_at FROM exams WHERE id = ${examId}`);
+  // تأجيل بدليل من طالب يؤكد الموعد الجديد، وتعديل الأدمن يبقي الحالة كما كانت
+  const target = await upsertExam(old.branch_id, date, requestId ? now() : old.confirmed_at);
   if (target === examId) return target;
   await db.run(sql`UPDATE requests SET exam_id = ${target}, moved_from = ${examId}, followup_at = NULL
     WHERE exam_id = ${examId} AND kind = 'new' AND status = 'approved'`);
@@ -212,6 +222,15 @@ export async function moveExam(examId, date, requestId = 0) {
     WHERE exam_id = ${examId} AND kind <> 'new' AND status IN ('draft', 'pending') AND id <> ${requestId}`);
   await db.run(sql`UPDATE exams SET status = 'postponed' WHERE id = ${examId}`);
   return target;
+}
+/** حذف موعد سُجل بالخطأ. طلبات طلابه تعود إلى /pending، وطلبات تغييره تُغلق. */
+export async function deleteExam(id) {
+  await db.run(sql`UPDATE requests SET status = 'pending', decided_at = NULL, moved_from = NULL, exam_id = NULL,
+      exam_date = (SELECT exam_date FROM exams WHERE id = ${id})
+    WHERE exam_id = ${id} AND kind = 'new' AND status = 'approved'`);
+  await db.run(sql`UPDATE requests SET status = 'rejected', reject_reason = 'حُذف الموعد', decided_at = unixepoch()
+    WHERE exam_id = ${id} AND kind <> 'new' AND status IN ('draft', 'pending')`);
+  return (await db.run(sql`DELETE FROM exams WHERE id = ${id}`)).rowsAffected > 0;
 }
 export const cancelExam = (examId) => db.run(sql`UPDATE exams SET status = 'cancelled' WHERE id = ${examId}`);
 

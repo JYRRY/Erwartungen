@@ -491,6 +491,58 @@ test('النصوص العربية والألمانية بنفس المفاتيح
   assert.equal(parseBranchNames('العراق | أربيل | Irak'), null);
 });
 
+test('موعد أضافه الأدمن غير مؤكد، ويتأكد مع أول دليل', async () => {
+  await say(OWNER, `/add\n${inDays(30)} | العراق | أربيل`);
+  assert.match(last(OWNER), /غير مؤكد حتى/);
+  await say(OWNER, '/queue');
+  assert.match(last(OWNER), /⚪ العراق/);
+  await register(5);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('مسجل عندنا وغير مؤكد بعد')));
+  await press(OWNER, 'ok:1');
+  assert.match(last(OWNER), /كان مسجلاً عندنا، والآن تم تأكيده/);
+  await say(OWNER, '/queue');
+  assert.match(last(OWNER), /🟢 العراق/);
+
+  await register(6);
+  assert.ok(sentTo(OWNER).some((t) => /مسجل ومؤكد عندنا من قبل[\s\S]*المؤكدون: 1/.test(t)));
+  await press(OWNER, 'ok:2');
+  assert.match(last(OWNER), /كان هذا الموعد مؤكداً من قبل/);
+
+  await register(7, { date: inDays(31) });
+  assert.ok(sentTo(OWNER).some((t) => t.includes('غير مسجل عندنا')));
+  await press(OWNER, 'ok:3');
+  assert.match(last(OWNER), /لم يكن هذا الموعد مسجلاً عندنا، وأُضيف/);
+
+  await say(OWNER, '/drop 1');
+  await register(8);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('كموعد ألغاه المعهد')));
+});
+
+test('حذف موعد مؤكد بالخطأ يعيد طلبات طلابه إلى /pending', async () => {
+  await register(5);
+  await press(OWNER, 'ok:1');
+  await press(5, 'chc:1');
+  await pdf(5, 'mail');
+  await press(5, 'submit');
+  await say(OWNER, '/exam 1');
+  assert.match(last(OWNER), /مؤكد بدليل[\s\S]*@user5/);
+  await press(OWNER, 'xx:1');
+  assert.match(last(OWNER), /1 من الطلاب ستعود/);
+  calls.length = 0;
+  await press(OWNER, 'xxy:1');
+  assert.equal(sentTo(5).length, 0);
+  assert.equal(await exam(1), null);
+  await say(OWNER, '/pending');
+  await drainTasks();
+  assert.ok(sentTo(OWNER).some((t) => /هل تؤكد/.test(t)));
+  await say(OWNER, '/export');
+  await press(OWNER, 'rj:1:4');
+  assert.match(last(5), /غير موجود على موقع Goethe/);
+  await press(OWNER, 'xx:1');
+  await say(OWNER, '/exam 1');
+  assert.match(last(OWNER), /لا يوجد موعد/);
+});
+
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {
   for (const id of [5, 6, 7]) await register(id);
   calls.length = 0;

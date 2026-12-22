@@ -116,7 +116,7 @@ async function chooseBranch(u, country, city) {
 
 async function askDate(u, kind, prefix = '') {
   await db.setState(u.id, 'date');
-  const url = await webappUrl(u.student);
+  const url = webappUrl(u.student);
   await send(u.id, prefix + u.t.askDate(kind === 'new', !!url), {
     keyboard: [
       ...(url ? [[{ text: u.t.b.openDate, web_app: { url } }]] : []),
