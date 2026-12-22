@@ -4,10 +4,7 @@
 
 بوت تيليجرام لقناة [JYRY GROUP](https://t.me/JYRYGROUP) لتسجيل مواعيد امتحان الكتابة **Goethe B2 Schreiben** مع دليل، بدلاً من تعديل رسالة القناة يدوياً.
 
-نفس الكود يعمل في مكانين:
-
-- **الآن:** [Cloudflare Workers](https://developers.cloudflare.com/workers/) المجاني، إلى أن تنتهي قائمة انتظار تيليجرام.
-- **لاحقاً:** [Telegram Serverless](https://core.telegram.org/bots/serverless)، داخل تيليجرام نفسه.
+يعمل كله داخل تيليجرام عبر [Telegram Serverless](https://core.telegram.org/bots/serverless): الكود وقاعدة البيانات وصندوق التاريخ والتذكير اليومي.
 
 ## رحلة الطالب
 
@@ -51,22 +48,7 @@
 
 كل يوم الساعة 9 صباحاً بتوقيت ألمانيا يصل الأدمن تذكير بالمواعيد خلال 7 أيام، والمواعيد التي انتهت، والطلبات المعلقة.
 
-## التشغيل على Cloudflare (الحل الحالي)
-
-بدون أي أوامر، من المتصفح فقط:
-
-1. أنشئ حساباً مجانياً على [Cloudflare](https://dash.cloudflare.com/sign-up).
-2. **Workers & Pages** ← **Create application** ← GitHub ← اختر الريبو `Erwartungen`.
-3. اسم المشروع يجب أن يكون بالضبط `jyry-erwartungen`، وأمر النشر `npx wrangler deploy`. ثم **Save and Deploy**.
-4. بعد النشر: **Settings** ← **Variables and Secrets** ← **Add**. النوع **Secret**، الاسم `BOT_TOKEN`، والقيمة توكن البوت من BotFather.
-5. افتح عنوان المشروع مع `/setup` في آخره، مثل `https://jyry-erwartungen.اسمك.workers.dev/setup`. تظهر رسالة «✅ البوت يعمل».
-6. من حساب **مالك قناة JYRY GROUP** أرسل للبوت `/admin`.
-
-بعد ذلك كل تعديل يُرفع إلى `main` يُنشر تلقائياً. قاعدة البيانات تُنشأ وحدها.
-
-> ⚠️ حذف المشروع من Cloudflare يحذف قاعدة البيانات معه.
-
-## التشغيل على Telegram Serverless (بعد انتهاء قائمة الانتظار)
+## التشغيل على Telegram Serverless
 
 ### 1. إنشاء البوت
 في [@BotFather](https://t.me/BotFather) أرسل `/newbot`. الاسم: `JYRY ERWARTUNGEN`. اليوزر يجب أن ينتهي بـ `bot`.
@@ -102,10 +84,27 @@ npx tgcloud migrate
 
 <div dir="rtl">
 
-يطبع `push` عنواناً مثل `https://app123.tgcloud.ai/`. ضعه في `WEBAPP_URL` داخل `tgcloud/lib/config.js` ثم أعد `npx tgcloud push`. هذا يفعّل صندوق التاريخ. قبل ذلك يكتب الطالب التاريخ في المحادثة بنفس الصيغة.
+عنوان صندوق التاريخ مكتوب في `WEBAPP_URL` داخل `tgcloud/lib/config.js`. غيّره فقط إذا نقلت الكود إلى بوت آخر.
+
+الرفع إلى GitHub **لا ينشر** البوت. النشر يتم فقط عبر `npx tgcloud push`.
 
 ### 5. تسجيل الأدمن
 من حساب **مالك قناة JYRY GROUP** أرسل للبوت `/admin`. يتعرف عليك البوت من ملكية القناة ويرسل فحصاً كاملاً للإعدادات. ثم أضف الفروع عبر `/addbranch` والمواعيد عبر `/add`.
+
+## البديل الاحتياطي: Cloudflare
+
+غير مستخدم الآن. البوت يعمل في مكان واحد فقط: فتح صفحة `/setup` على Cloudflare يفصله عن تيليجرام. للتشغيل من المتصفح:
+
+1. أنشئ حساباً مجانياً على [Cloudflare](https://dash.cloudflare.com/sign-up).
+2. **Workers & Pages** ← **Create application** ← GitHub ← اختر الريبو `Erwartungen`.
+3. اسم المشروع يجب أن يكون بالضبط `jyry-erwartungen`، وأمر النشر `npx wrangler deploy`. ثم **Save and Deploy**.
+4. بعد النشر: **Settings** ← **Variables and Secrets** ← **Add**. النوع **Secret**، الاسم `BOT_TOKEN`، والقيمة توكن البوت من BotFather.
+5. افتح عنوان المشروع مع `/setup` في آخره، مثل `https://jyry-erwartungen.اسمك.workers.dev/setup`. تظهر رسالة «✅ البوت يعمل».
+6. من حساب **مالك قناة JYRY GROUP** أرسل للبوت `/admin`.
+
+بعد ذلك كل تعديل يُرفع إلى `main` يُنشر تلقائياً. قاعدة البيانات تُنشأ وحدها.
+
+> ⚠️ حذف المشروع من Cloudflare يحذف قاعدة البيانات معه.
 
 ## الملفات
 

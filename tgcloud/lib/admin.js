@@ -173,7 +173,7 @@ async function done(u, id) {
 async function pending(u) {
   const total = await db.pendingCount();
   if (!total) return send(u.id, '✅ لا توجد طلبات بانتظارك.');
-  for (const r of await db.pendingRequests(5)) await sendRequestCard(r);
+  await tasks.enqueue('card', { ids: (await db.pendingRequests(5)).map((r) => r.id) });
   if (total > 5) await send(u.id, `يوجد ${total - 5} طلبات أخرى. بعد معالجة هذه أرسل /pending`);
 }
 
@@ -248,14 +248,16 @@ async function exportXlsx(u) {
   });
 }
 
-/** يعالج أوامر متعددة الأسطر ويعرض الأسطر الخاطئة بدلاً من تجاهلها. */
-async function eachLine(u, input, usage, fn) {
+/** يعالج أوامر متعددة الأسطر دفعة واحدة، ويعرض الأسطر الخاطئة بدلاً من تجاهلها. */
+async function eachLine(u, input, usage, parse, save) {
   const lines = input.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return send(u.id, usage);
-  const bad = [];
-  for (const l of lines) if (!await fn(l)) bad.push(l);
+  const parsed = lines.map(parse);
+  const good = parsed.filter(Boolean);
+  const bad = lines.filter((_, i) => !parsed[i]);
+  if (good.length) await save(good);
   await sendLong(u.id, [
-    `✅ تم حفظ: <b>${lines.length - bad.length}</b>`,
+    `✅ تم حفظ: <b>${good.length}</b>`,
     ...(bad.length ? [`❌ أسطر لم أفهمها (${bad.length}):`, ...bad.map((l) => `<code>${esc(l)}</code>`), `\n${usage}`] : []),
   ]);
 }
@@ -282,37 +284,30 @@ const ADMIN_COMMANDS = [
 
 /** يضبط قوائم الأوامر ويتأكد أن البوت مشرف في القناتين. */
 async function setup(u) {
-  const report = [];
-  const step = async (name, fn) => {
-    try {
-      await fn();
-      report.push(`✅ ${name}`);
-    } catch (e) {
-      report.push(`❌ ${name}\n<code>${esc(e.description ?? e.message)}</code>`);
-    }
-  };
+  const step = (name, fn) => Promise.resolve().then(fn).then(
+    () => `✅ ${name}`, (e) => `❌ ${name}\n<code>${esc(e.description ?? e.message)}</code>`);
   const list = (c) => c.map(([command, description]) => ({ command, description }));
   // النسخة بدون language_code هي الافتراضية، والألمانية تظهر لمن لغة تيليجرام عنده ألمانية
-  const eachLang = async (fn) => {
-    await fn(LANGS.ar, {});
-    await fn(LANGS.de, { language_code: 'de' });
-  };
-  await step('قائمة أوامر الطلاب (عربي + ألماني)', () => eachLang((t, code) =>
-    api.setMyCommands({ commands: list(t.commands), scope: { type: 'all_private_chats' }, ...code })));
-  await step('قائمة أوامر الأدمن', () =>
-    api.setMyCommands({ commands: list([...ADMIN_COMMANDS, ...ar.commands]), scope: { type: 'chat', chat_id: u.id } }));
-  await step('وصف البوت (عربي + ألماني)', () => eachLang(async (t, code) => {
-    await api.setMyDescription({ description: t.description, ...code });
-    await api.setMyShortDescription({ short_description: t.shortDescription, ...code });
-  }));
+  const eachLang = (fn) => Promise.all([fn(LANGS.ar, {}), fn(LANGS.de, { language_code: 'de' })]);
   const me = await api.getMe();
   const mustBeAdmin = async (chat_id) => {
     const m = await api.getChatMember({ chat_id, user_id: me.id });
     if (m.status !== 'administrator') throw new Error('أضف البوت كمشرف (Admin) هنا');
   };
-  await step('مشرف في JYRY GROUP', () => mustBeAdmin(CHANNEL));
   await kv.delete('discussion_id');
-  await step('مشرف في JYRY DISKUSSION', async () => mustBeAdmin(await discussionId()));
+  // بالتوازي حتى ينتهي الفحص خلال حد الثواني الثلاث
+  const report = await Promise.all([
+    step('قائمة أوامر الطلاب (عربي + ألماني)', () => eachLang((t, code) =>
+      api.setMyCommands({ commands: list(t.commands), scope: { type: 'all_private_chats' }, ...code }))),
+    step('قائمة أوامر الأدمن', () =>
+      api.setMyCommands({ commands: list([...ADMIN_COMMANDS, ...ar.commands]), scope: { type: 'chat', chat_id: u.id } })),
+    step('وصف البوت (عربي + ألماني)', () => eachLang((t, code) => Promise.all([
+      api.setMyDescription({ description: t.description, ...code }),
+      api.setMyShortDescription({ short_description: t.shortDescription, ...code }),
+    ]))),
+    step('مشرف في JYRY GROUP', () => mustBeAdmin(CHANNEL)),
+    step('مشرف في JYRY DISKUSSION', async () => mustBeAdmin(await discussionId())),
+  ]);
   report.push(await webappUrl() ? '✅ صندوق التاريخ' : '⚠️ صندوق التاريخ غير مفعّل بعد');
   await send(u.id, `⚙️ <b>فحص الإعدادات</b>\n\n${report.join('\n')}\n\nلوحة التحكم: /admin`);
 }
@@ -344,16 +339,13 @@ const COMMANDS = {
     if (!arg) return done(u);
     return /^\d{1,9}$/.test(arg) ? done(u, Number(arg)) : send(u.id, 'اكتب: <code>/done</code> أو <code>/done 12</code>');
   },
-  add: (u, arg) => eachLine(u, arg, ADD_USAGE, async (line) => {
+  add: (u, arg) => eachLine(u, arg, ADD_USAGE, (line) => {
     const m = /^(\S+?)\s*[|،,;\s]\s*(.+)$/.exec(line);
     const date = m && parseDate(m[1]);
     const b = m && parseBranch(m[2]);
-    return date && b ? db.addExam(...b, date) : false;
-  }),
-  addbranch: (u, arg) => eachLine(u, arg, BRANCH_USAGE, async (line) => {
-    const b = parseBranchNames(line);
-    return b ? db.addBranch(...b) : false;
-  }),
+    return date && b && [date, ...b];
+  }, db.addExams),
+  addbranch: (u, arg) => eachLine(u, arg, BRANCH_USAGE, parseBranchNames, db.addBranches),
   delbranch: async (u, arg) => {
     const b = /^\d{1,9}$/.test(arg) ? await db.hideBranch(Number(arg)) : null;
     await send(u.id, b ? `🗑 أُخفي: ${esc(b.country)} – ${esc(b.city)}` : 'اكتب رقم الفرع من /branches، مثال: <code>/delbranch 5</code>');

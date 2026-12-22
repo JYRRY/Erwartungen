@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
-import { calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
+import { BotApiError, calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
 import onMessage from '../tgcloud/handlers/message.js';
 import onCallback from '../tgcloud/handlers/callback_query.js';
 import daily from '../tgcloud/tasks/daily.js';
@@ -23,9 +23,10 @@ const say = (id, m, uid = ++updateId) => {
   const message = { from: from(id), chat: { id, type: 'private' }, ...(typeof m === 'string' ? { text: m } : m) };
   return onMessage(message, { update: { update_id: uid, message } });
 };
-const press = (id, data) => {
+const press = async (id, data) => {
   const q = { id: 'cb', from: from(id), data, message: { message_id: 7, chat: { id, type: 'private' } } };
-  return onCallback(q, { update: { update_id: ++updateId, callback_query: q } });
+  await onCallback(q, { update: { update_id: ++updateId, callback_query: q } });
+  if (data === 'submit') await drainTasks();                // بطاقة الأدمن تُرسل في الخلفية
 };
 const pdf = (id, content = `file-${id}`, name = 'Buchungsbestätigung.pdf') => {
   const file_id = `F${content}`;
@@ -281,6 +282,20 @@ test('/add و /done والتراجع: دائماً الموعد الأقرب', a
   assert.match(last(OWNER), /لا يوجد موعد نشط/);
 });
 
+test('/add: قائمة طويلة مع تكرار، وإضافة الأسماء الألمانية لاحقاً لا تكرر الفروع', async () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `${inDays(5 + (i % 50))} | دولة${i % 9} | مدينة${i % 45}`);
+  await say(OWNER, `/add\n${[...lines, ...lines, `${inDays(9)} | مصر | القاهرة`, `${inDays(9)} | مصر | القاهره`].join('\n')}`);
+  const n = async (t) => (await db.all(sql([`SELECT 1 FROM ${t}`]))).length;
+  assert.deepEqual([await n('branches'), await n('exams')], [46, 101]);
+  await say(OWNER, '/addbranch\nمصر | القاهرة | Ägypten | Kairo\nمصر | الإسكندرية | Ägypten | Alexandria');
+  await say(OWNER, `/add\n${inDays(9)} | Ägypten | Kairo`);
+  assert.deepEqual([await n('branches'), await n('exams')], [47, 101]);
+  const id = (await db.get(sql`SELECT id FROM branches WHERE city = 'القاهرة'`)).id;
+  await say(OWNER, `/delbranch ${id}`);
+  await say(OWNER, '/addbranch\nمصر | القاهرة');                 // يعود ويحتفظ باسمه الألماني
+  assert.deepEqual(await db.get(sql`SELECT active, city_de FROM branches WHERE id = ${id}`), { active: 1, city_de: 'Kairo' });
+});
+
 test('قائمة الفروع: دولة ثم مدينة مع صفحات', async () => {
   const many = Array.from({ length: 25 }, (_, i) => `دولة${String(i).padStart(2, '0')} | مدينة${i}`).join('\n');
   await say(OWNER, `/addbranch\n${many}\nدولة00 | مدينة ثانية`);
@@ -338,6 +353,10 @@ test('إشعار دفعات كبيرة بدون تكرار أو نسيان', asy
     await db.run(sql`INSERT INTO requests (student_id, kind, status, exam_id) VALUES (${id}, 'new', 'approved', 1)`);
   }
   world.blocked.add(110);
+  let limited = 3;                                            // تيليجرام يطلب التمهل ثلاث مرات
+  world.api.sendMessage = ({ chat_id }) => {
+    if (chat_id >= 120 && limited-- > 0) throw new BotApiError(429, 'Too Many Requests', { retry_after: 2 });
+  };
   await say(OWNER, '/drop 1');
   await drainTasks();
   const got = calls.filter((c) => c.chat_id >= 100 && c.method === 'sendMessage').map((c) => c.chat_id);
@@ -470,6 +489,25 @@ test('النصوص العربية والألمانية بنفس المفاتيح
   assert.deepEqual(parseBranchNames('العراق | أربيل | Irak | Erbil'), ['العراق', 'أربيل', 'Irak', 'Erbil']);
   assert.deepEqual(parseBranchNames('العراق | أربيل'), ['العراق', 'أربيل']);
   assert.equal(parseBranchNames('العراق | أربيل | Irak'), null);
+});
+
+test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {
+  for (const id of [5, 6, 7]) await register(id);
+  calls.length = 0;
+  await say(OWNER, '/pending');
+  await drainTasks();
+  const order = calls.filter((c) => c.chat_id === OWNER).map((c) => /#(\d)/.exec(c.text ?? c.caption)[1]);
+  assert.deepEqual(order, ['1', '1', '1', '2', '2', '2', '3', '3', '3']);
+});
+
+test('ملف أكبر من 3MB يُقبل دون تحميله', async () => {
+  await register(5);
+  await press(5, 'new');
+  await press(5, 'bx');
+  await say(5, 'مصر - القاهرة');
+  await say(5, inDays(8));
+  await say(5, { document: { file_id: 'not-downloadable', file_unique_id: 'u1', file_name: 'Prüfungseinladung.pdf', file_size: 6e6 } });
+  assert.match(last(5), /راجع طلبك/);
 });
 
 test('الأدوات: SHA-256 والتاريخ والتوقيت والفروع', () => {

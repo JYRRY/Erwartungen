@@ -1,5 +1,5 @@
 {
-  // تشغيل مؤقت على Cloudflare إلى أن يفتح تيليجرام خدمة Serverless.
+  // بديل احتياطي غير مستخدم الآن: البوت يعمل على Telegram Serverless.
   // نفس كود البوت في tgcloud/ بدون تغيير؛ مجلد cloudflare/ يوفر له بديل "sdk".
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "jyry-erwartungen",

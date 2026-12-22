@@ -86,7 +86,7 @@ async function register(id, size) {
   await say(id, 'العراق - أربيل');
   await say(id, { web_app_data: { data: inDays(20) } });
   files[`f${id}`] = Buffer.concat([Buffer.from(`%PDF-1.7 ${id}`), Buffer.alloc(size, 7)]);
-  await say(id, { document: { file_id: `f${id}`, file_name: 'Prüfungseinladung.pdf', mime_type: 'application/pdf', file_size: size } });
+  await say(id, { document: { file_id: `f${id}`, file_unique_id: `u${id}`, file_name: 'Prüfungseinladung.pdf', mime_type: 'application/pdf', file_size: size } });
   assert.match(last(id), /راجع طلبك/);
   await press(id, 'submit');
 }
@@ -110,8 +110,8 @@ try {
   console.log(`ok - رحلة طالب كاملة مع ملف 9.9MB (${Date.now() - t}ms)`);
   await register(6, 1000);
   const box = calls.find((c) => c.reply_markup?.keyboard)?.reply_markup.keyboard[0][0];
-  assert.equal(box.web_app.url, `${BASE}/?lang=ar`);
-  assert.ok(texts(1).some((x) => x.includes('طلب تسجيل موعد #1')));
+  assert.match(box.web_app.url, /\?lang=ar$/);
+  await until(() => texts(1).some((x) => x.includes('هل تؤكد')) && texts(1).some((x) => x.includes('طلب تسجيل موعد #1')), 'request card');
   await press(1, 'ok:1');
   await press(1, 'ok:2');
   assert.match(last(5), /تم تأكيد موعدك/);

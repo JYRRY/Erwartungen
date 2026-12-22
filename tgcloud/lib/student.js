@@ -1,10 +1,9 @@
 // واجهة الطالب: الاشتراك ← البريد ← اليوزر ← الفرع ← التاريخ ← الدليل ← الإرسال
-import { api, kv } from 'sdk';
+import { api, kv, tasks } from 'sdk';
 import * as db from './store.js';
-import { MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
+import { HASH_MAX_MB, MAX_DAYS_AHEAD, MAX_FILE_MB, MAX_PENDING, MAX_PROOFS } from './config.js';
 import { addDays, fmtLong, parseDate, today } from './dates.js';
 import { isPdf, sha256 } from './bytes.js';
-import { sendRequestCard } from './admin.js';
 import { LANGS, reasonFor } from './i18n.js';
 import { esc } from './texts.js';
 import {
@@ -170,15 +169,19 @@ async function onFile(u, message) {
   const existing = await db.proofsOf(draft.id);
   if (existing.length >= MAX_PROOFS) return send(u.id, u.t.tooManyProofs, proofButtons(u));
 
-  let bytes;
-  try {
-    bytes = await api.getFileContent(file.file_id);
-  } catch (e) {
-    console.error(`proof download failed: ${e.description ?? e.message}`);
-    return send(u.id, u.t.downloadFailed);
+  // file_unique_id يكشف إعادة إرسال نفس الملف داخل تيليجرام، والبصمة تكشفه حتى لو رُفع من جديد
+  let hash = `tg:${file.file_unique_id}`;
+  if ((file.file_size ?? 0) <= HASH_MAX_MB * 1024 * 1024) {
+    let bytes;
+    try {
+      bytes = await api.getFileContent(file.file_id);
+    } catch (e) {
+      console.error(`proof download failed: ${e.description ?? e.message}`);
+      return send(u.id, u.t.downloadFailed);
+    }
+    if (pdf && !isPdf(bytes)) return send(u.id, u.t.brokenPdf);
+    hash = sha256(bytes);
   }
-  if (pdf && !isPdf(bytes)) return send(u.id, u.t.brokenPdf);
-  const hash = sha256(bytes);
   if (existing.some((p) => p.sha256 === hash)) return send(u.id, u.t.duplicateFile, proofButtons(u));
 
   const name = [...(doc?.file_name ?? 'screenshot.jpg').normalize('NFC')].slice(0, 120).join('');
@@ -211,7 +214,7 @@ async function submit(u) {
   } else await send(u.id, u.t.submittedChange);
   // الطلب محفوظ الآن. أي فشل في الإرسال للأدمن لا يضيعه: يبقى في /pending والتذكير اليومي
   try {
-    await sendRequestCard(request);
+    await tasks.enqueue('card', { ids: [request.id] });
   } catch (e) {
     console.error(`card for request ${request.id} failed:`, e);
   }

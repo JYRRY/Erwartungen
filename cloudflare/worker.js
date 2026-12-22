@@ -4,12 +4,13 @@ import { api, cleanup, init, kv, schedule, takeTask } from './sdk.js';
 import * as schema from '../tgcloud/schema.js';
 import message from '../tgcloud/handlers/message.js';
 import callback_query from '../tgcloud/handlers/callback_query.js';
+import card from '../tgcloud/tasks/card.js';
 import daily from '../tgcloud/tasks/daily.js';
 import followup from '../tgcloud/tasks/followup.js';
 import notify from '../tgcloud/tasks/notify.js';
 
 const handlers = { message, callback_query };
-const tasks = { daily, followup, notify };
+const tasks = { card, daily, followup, notify };
 
 /** سر الـ webhook مشتق من التوكن، فلا نحتاج إلى سر ثانٍ. */
 async function webhookSecret(token) {

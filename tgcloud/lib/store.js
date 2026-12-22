@@ -45,15 +45,17 @@ export async function withNames(list) {
     return b ? { ...r, country: b.country, city: b.city, country_de: b.country_de, city_de: b.city_de } : r;
   });
 }
-export async function addBranch(country, city, countryDe = null, cityDe = null) {
-  const known = await findBranch(country, city);
-  if (known) {
-    return first(sql`UPDATE branches SET active = 1, country_de = COALESCE(${countryDe}, country_de),
-      city_de = COALESCE(${cityDe}, city_de) WHERE id = ${known.id} RETURNING *`);
-  }
-  return first(sql`INSERT INTO branches (key, country, city, country_de, city_de)
-    VALUES (${branchKey(country, city)}, ${country}, ${city}, ${countryDe}, ${cityDe})
-    ON CONFLICT (key) DO UPDATE SET active = 1 RETURNING *`);
+/** قائمة كاملة بأمر واحد: [[الدولة، المدينة، Land، Stadt]] ← مفاتيح الفروع بنفس الترتيب. */
+export async function addBranches(list) {
+  const all = await db.all(sql`SELECT * FROM branches`);
+  const items = list.map(([country, city, countryDe = null, cityDe = null]) =>
+    ({ key: match(all, country, city)?.key ?? branchKey(country, city), country, city, countryDe, cityDe }));
+  await db.run(sql`INSERT INTO branches (key, country, city, country_de, city_de)
+    SELECT value ->> 'key', value ->> 'country', value ->> 'city', value ->> 'countryDe', value ->> 'cityDe'
+    FROM json_each(${JSON.stringify(items)}) WHERE true
+    ON CONFLICT (key) DO UPDATE SET active = 1, country_de = COALESCE(excluded.country_de, country_de),
+      city_de = COALESCE(excluded.city_de, city_de)`);
+  return items.map((i) => i.key);
 }
 export const hideBranch = (id) =>
   first(sql`UPDATE branches SET active = 0 WHERE id = ${id} AND active = 1 RETURNING id, country, city`);
@@ -134,8 +136,9 @@ export async function approveRequest(id) {
   const oldExamId = r.exam_id;
   let examId = r.exam_id;
   if (r.kind === 'new') {
-    const b = await addBranch(r.country, r.city);
-    examId = await upsertExam(b.id, r.exam_date);
+    const [key] = await addBranches([[r.country, r.city]]);
+    const { id } = await db.get(sql`SELECT id FROM branches WHERE key = ${key}`);
+    examId = await upsertExam(id, r.exam_date);
   } else if (r.kind === 'postpone') examId = await moveExam(r.exam_id, r.exam_date, id);
   else await cancelExam(r.exam_id);
   const request = await first(sql`UPDATE requests SET status = 'approved', exam_id = ${examId}, decided_at = unixepoch()
@@ -179,8 +182,14 @@ export async function setExamDone(id, done) {
   return r.rowsAffected > 0;
 }
 
-export async function addExam(country, city, date) {
-  return upsertExam((await addBranch(country, city)).id, date);
+/** قائمة مواعيد كاملة بأمر واحد: [[التاريخ، الدولة، المدينة]] */
+export async function addExams(list) {
+  const keys = await addBranches(list.map(([, country, city]) => [country, city]));
+  const items = list.map(([date], i) => ({ date, key: keys[i] }));
+  await db.run(sql`INSERT INTO exams (branch_id, exam_date)
+    SELECT b.id, j.value ->> 'date' FROM json_each(${JSON.stringify(items)}) j JOIN branches b ON b.key = j.value ->> 'key'
+    WHERE true ON CONFLICT (branch_id, exam_date) DO UPDATE
+      SET status = CASE WHEN exams.status = 'done' THEN 'done' ELSE 'active' END`);
 }
 
 /** موعد انتهى (done) لا يعود إلى القائمة إذا سجّله طالب متأخر. */

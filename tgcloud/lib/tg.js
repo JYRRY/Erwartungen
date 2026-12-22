@@ -28,6 +28,23 @@ export async function trySend(chatId, text, markup) {
   }
 }
 
+/** يرسل دفعة بالتوازي. retry: من طلب تيليجرام التمهل معهم، wait: كم ثانية. */
+export async function sendBatch(items, message) {
+  const retry = [];
+  let wait = 0;
+  await Promise.all(items.map(async (item) => {
+    try {
+      await send(...await message(item));
+    } catch (e) {
+      if (e.parameters?.retry_after) {
+        retry.push(item);
+        wait = Math.max(wait, e.parameters.retry_after);
+      } else console.warn(`batch message failed: ${e.description ?? e.message}`);
+    }
+  }));
+  return { retry, wait };
+}
+
 /** يعدل الرسالة التي فيها الزر، وإذا لم يمكن تعديلها يرسل رسالة جديدة. */
 export async function edit(u, text, reply_markup) {
   try {

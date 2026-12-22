@@ -16,13 +16,16 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   `UPDATE … WHERE status = …` decide (see `lib/store.js`).
 - The runtime has no npm packages, and `Intl`/`crypto`/`TextEncoder` are not documented as available:
   `lib/bytes.js` and `lib/dates.js` avoid them on purpose.
-- **Currently hosted on Cloudflare** (Telegram Serverless is waitlisted). `cloudflare/sdk.js` implements
-  the part of `sdk` this bot uses on one SQLite Durable Object; `wrangler.jsonc` aliases `sdk` to it.
-  Code in `tgcloud/` must keep working on both: if it needs another SDK feature, add it to the adapter.
-  Keep the cron in `wrangler.jsonc` equal to `tgcloud.jsonc`. New tables and columns are added
-  automatically on Cloudflare (`migrate` in `cloudflare/worker.js`); a new column must be nullable or
-  have a constant default, and renames or type changes need a hand-written migration.
-- Every push to `main` deploys to Cloudflare. Run `npm test` and `npm run test:cloudflare` first.
+- **Live on Telegram Serverless** as `app9159415561`. Pushing to GitHub does not deploy: run
+  `npx tgcloud push`, and `npx tgcloud migrate --safe` first when `schema.js` gains something.
+  In a Claude cloud session the token is injected by the proxy: prefix the CLI with
+  `NODE_USE_ENV_PROXY=1 TGCLOUD_TOKEN=app9159415561:proxy-injected`.
+- **A run is killed after 3 s of wall time** (measured, undocumented), with no error to the user. A DB
+  write takes ~10 ms and an API call ~50-150 ms: batch rows with `json_each`, send in parallel
+  (`sendBatch`), and move longer work into chained tasks.
+- `cloudflare/` is an unused fallback host: an adapter for the part of `sdk` this bot uses. Its `/setup`
+  page takes the webhook away from Telegram. Keep `npm run test:cloudflare` passing while it exists.
+- Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.
 
 ## What this project is
