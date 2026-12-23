@@ -185,7 +185,7 @@ export async function findExam(country, city, date) {
   return e ? getExam(e.id) : null;
 }
 export const getExam = (id) => db.get(sql`
-  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, b.country, b.city, b.country_de, b.city_de
+  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at, b.country, b.city, b.country_de, b.city_de
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
@@ -196,7 +196,7 @@ export const changeableExams = (studentId, since) => db.all(sql`
     AND e.status = 'active' AND e.exam_date >= ${since} ORDER BY e.exam_date, e.id`);
 
 export const queue = (limit = 2000) => db.all(sql`
-  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, b.country, b.city,
+  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r
       WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
   FROM exams e JOIN branches b ON b.id = e.branch_id
@@ -208,7 +208,7 @@ export const examStudents = (examId) => db.all(sql`
 
 export async function setExamDone(id, done) {
   const r = await db.run(done
-    ? sql`UPDATE exams SET status = 'done', done_at = unixepoch() WHERE id = ${id} AND status = 'active'`
+    ? sql`UPDATE exams SET status = 'done', done_at = unixepoch(), awaiting_at = NULL WHERE id = ${id} AND status = 'active'`
     : sql`UPDATE exams SET status = 'active', done_at = NULL WHERE id = ${id} AND status = 'done'`);
   return r.rowsAffected > 0;
 }
@@ -250,7 +250,13 @@ export async function moveExam(examId, date, requestId = 0) {
 export const confirmExam = async (id) => (await db.run(sql`
   UPDATE exams SET confirmed_at = unixepoch(), admin_confirmed = 1
   WHERE id = ${id} AND status = 'active' AND confirmed_at IS NULL`)).rowsAffected > 0;
-export const examsOn = (date) => db.all(sql`SELECT id FROM exams WHERE status = 'active' AND exam_date = ${date} ORDER BY id`);
+/** أجاب الأدمن أن الموعد انتهى، والتجربة لم تُسجل بعد. */
+export const setAwaiting = (id, on) => db.run(on
+  ? sql`UPDATE exams SET awaiting_at = COALESCE(awaiting_at, unixepoch()) WHERE id = ${id} AND status = 'active'`
+  : sql`UPDATE exams SET awaiting_at = NULL WHERE id = ${id}`);
+/** مواعيد تحتاج سؤالاً اليوم: امتحانها اليوم، أو تنتظر تجربة من قبل. */
+export const examsToAsk = (date) => db.all(sql`SELECT id FROM exams WHERE status = 'active'
+  AND (exam_date = ${date} OR awaiting_at IS NOT NULL) ORDER BY exam_date, id`);
 export const nextInBranch = async (branchId, date) => {
   const e = await db.get(sql`SELECT id FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date > ${date}
     ORDER BY exam_date LIMIT 1`);

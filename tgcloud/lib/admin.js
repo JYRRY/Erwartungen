@@ -1,7 +1,7 @@
 // واجهة الأدمن: بطاقة الطلب مع الأدلة والتأكيد، وقائمة المواعيد المستحقة
 import { api, kv, tasks, InputFile } from 'sdk';
 import * as db from './store.js';
-import { CHANNEL, REMIND_DAYS } from './config.js';
+import { CHANNEL, EXAM_OVER_HOUR, REMIND_DAYS } from './config.js';
 import { addDays, fmt, fmtLong, fmtTime, parseDate, relative, today } from './dates.js';
 import { LANGS, langOf, reasonFor, textsFor } from './i18n.js';
 import { ADMIN_HELP, ar, esc } from './texts.js';
@@ -176,10 +176,10 @@ async function panel(u) {
     `🟢 مؤكدة: <b>${confirmed}</b>  ⚪ غير مؤكدة: <b>${queue.length - confirmed}</b>\n` +
     `🔎 استفسارات جديدة: <b>${await newInquiries()}</b>\n` +
     `🔥 خلال ${REMIND_DAYS} أيام: <b>${soon}</b>\n📝 انتهى امتحانها ولم تُغلق: <b>${past}</b>\n${LINE}\n` +
-    (queue[0] ? `⏭ <b>المستحق الآن:</b>\n${examText(queue[0])}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
+    (queue.length ? `⏭ <b>المستحق الآن في كل فرع:</b>\n${duePerBranch(queue).map(dueLine).join('\n')}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
     inline(
       [btn('📥 طلبات التسجيل', 'a:pending'), btn('🔄 طلبات التغيير', 'a:changes')],
-      [btn('⏭ الموعد المستحق', 'a:next'), btn('🗓 كل المواعيد', 'a:queue')],
+      [btn('⏭ المستحق في كل فرع', 'a:next'), btn('🗓 كل المواعيد', 'a:queue')],
       [btn('🔎 استفسارات الطلاب', 'a:inquiries'), btn('🏛 الفروع', 'a:branches')],
       [btn('📊 ملف Excel', 'a:export'), btn('🗑 حذف من القوائم', 'a:delete')],
       [btn('❔ الأوامر', 'a:help')],
@@ -196,15 +196,44 @@ async function examDetails(e) {
     `🔢 رقم الموعد: ${e.id}\n👥 الطلاب المؤكدون: ${names.join('، ') || 'لا يوجد'}`;
 }
 
-async function next(u, prefix = '', undoId = null) {
-  const [e] = await db.queue(1);
+// ───────────── المستحق الآن: أقرب موعد مفتوح في كل فرع ─────────────
+
+/** queue مرتبة حسب التاريخ، فأول موعد لكل فرع هو المستحق. */
+const duePerBranch = (queue) => [...new Map(queue.toReversed().map((e) => [e.branch_id, e])).values()]
+  .sort((a, b) => (a.exam_date < b.exam_date ? -1 : 1));
+const dueNote = (e) => (e.awaiting_at ? '⏳ ننتظر التجربة' : e.exam_date < today() ? '📝 انتهى ولم يُغلق' : relative(e.exam_date));
+const dueLine = (e) => `${mark(e)} <b>${esc(e.city)}</b>: ${fmt(e.exam_date)} – ${dueNote(e)}`;
+const branchButtons = (due, action) => {
+  const buttons = due.map((e) => btn(`${e.city} ${fmt(e.exam_date).slice(0, 5)}`, action(e)));
+  return Array.from({ length: Math.ceil(buttons.length / 2) }, (_, i) => buttons.slice(i * 2, i * 2 + 2));
+};
+
+/** /next: كل الفروع. الضغط على فرع يعرض كل مواعيده القادمة. */
+async function showDue(u) {
+  const due = duePerBranch(await db.queue());
+  if (!due.length) return send(u.id, '🎉 لا توجد مواعيد مفتوحة. أضف مواعيد عبر /add');
+  const covered = new Set(due.map((e) => e.branch_id));
+  const empty = (await db.branches()).filter((b) => !covered.has(b.id)).map((b) => esc(b.city));
+  await send(u.id, `⏭ <b>المستحق الآن في كل فرع (${due.length})</b>\n🟢 مؤكد  ⚪ غير مؤكد\n${LINE}\n${due.map(dueLine).join('\n')}\n${LINE}\n` +
+    `${empty.length ? `بدون مواعيد قادمة: ${empty.join('، ')}\n\n` : ''}اضغط على فرع لترى كل مواعيده القادمة 👇`,
+  inline(...branchButtons(due, (e) => `br:${e.branch_id}`)));
+}
+
+async function showBranch(u, branchId, prefix = '', undoId = null) {
+  const exams = (await db.queue()).filter((e) => e.branch_id === branchId);
   const undo = undoId ? [btn('↩️ تراجع', `undo:${undoId}`)] : [];
-  if (!e) return send(u.id, `${prefix}🎉 لا توجد مواعيد أخرى في القائمة.`, inline(undo));
-  const past = e.exam_date < today();
-  await send(u.id,
-    `${prefix}⏭ <b>${past ? 'موعد انتهى امتحانه ولم يُغلق' : 'الموعد القادم المستحق'}</b>\n${LINE}\n${await examDetails(e)}\n\n` +
-    (past ? '📝 خذ تجارب الطلاب إن وُجدت، ثم أغلق الموعد.' : '📣 أنزل توقعات هذا الموعد في القناة.'),
-    inline([btn('✅ تم الانتهاء، أرني القادم', `done:${e.id}`)], undo));
+  const all = [btn('⏭ كل الفروع', 'a:next')];
+  const branch = await db.getBranch(branchId);
+  if (!exams.length) return send(u.id, `${prefix}🏛 <b>${esc(branch?.city)}</b>: لا توجد مواعيد أخرى مفتوحة في هذا الفرع.`, inline(undo, all));
+  const [due, ...rest] = exams;
+  const SHOW = 35;
+  const past = due.exam_date < today();
+  await send(u.id, `${prefix}⏭ <b>المستحق الآن في ${esc(due.city)}</b>\n${LINE}\n${await examDetails(due)}\n\n` +
+    (due.awaiting_at ? '⏳ ننتظر تجربة الطالب.' : past ? '📝 خذ تجارب الطلاب، ثم أغلق الموعد.' : '📣 أنزل توقعات هذا الموعد في القناة قبل تاريخه.') +
+    (rest.length ? `\n${LINE}\n🗓 <b>بعده في نفس الفرع (${rest.length}):</b>\n` + rest.slice(0, SHOW).map((e) =>
+      `<code>${e.id}</code> · ${mark(e)} ${fmtLong(e.exam_date)} – ${relative(e.exam_date)}`).join('\n') +
+      (rest.length > SHOW ? `\n… و${rest.length - SHOW} أخرى في /queue` : '') + '\n\nلتعديل موعد: <code>/exam</code> ثم رقمه' : ''),
+  inline([btn('🏁 إنهاء الموعد المستحق', `done:${due.id}`, 'success')], undo, all));
 }
 
 const STATUS = { active: 'قادم', done: '🏁 انتهى', postponed: '🔄 تأجل', cancelled: '🚫 ألغاه المعهد' };
@@ -218,7 +247,7 @@ async function showExam(u, id) {
     (active ? `\n\n📅 لتغيير التاريخ: <code>/move ${e.id} ${fmt(e.exam_date)}</code> (اكتب التاريخ الجديد)` : ''),
   inline(
     active && !e.confirmed_at ? [confirmButton(e)] : [],
-    active ? [btn('🏁 انتهى', `done:${id}`), btn('🚫 ألغاه المعهد', `xd:${id}`)] : [],
+    active ? [btn('🏁 إنهاء الموعد', `done:${id}`), btn('🚫 ألغاه المعهد', `xd:${id}`)] : [],
     [btn('🗑 حذف (سُجل بالخطأ)', `xx:${id}`)],
   ));
 }
@@ -286,36 +315,76 @@ export async function sendExamOver(id) {
   const admin = await getAdmin();
   const e = await db.getExam(id);
   if (!admin || e?.status !== 'active') return;
+  if (e.awaiting_at) return send(admin.id, ...await experienceQuestion(e));   // السؤال الثاني فقط
   const next = await db.nextInBranch(e.branch_id, e.exam_date);
   await send(admin.id, `🏁 <b>موعد اليوم انتهى على الأرجح</b>\n${LINE}\n${await examDetails(e)}\n\n` +
     '📝 أرسلت الآن تذكيراً للطلاب المؤكدين. إذا لم يتواصل معك أحد، راسله وخذ تجربته.\n' +
     `${LINE}\n${next ? `⏭ <b>الموعد التالي في هذا الفرع:</b>\n${mark(next)} ${examText(next)}\n\n📣 يستحق نزول توقعاته بعد تسجيل التجارب.`
       : 'لا يوجد موعد آخر مسجل في هذا الفرع.'}`,
-  inline([btn('✅ أخذت التجارب، أغلق الموعد', `done:${id}`, 'success')]));
+  inline([btn('🏁 إنهاء هذا الموعد', `done:${id}`, 'success')]));
   await gapAlert(admin.id, e, true);
 }
 
-/** يعيد true إذا أُغلق الموعد. force: أغلقه حتى لو كان غير مؤكد. */
-async function done(u, id, force = false) {
-  const target = id ?? (await db.queue(1))[0]?.id;
-  if (!target) return send(u.id, 'لا توجد مواعيد في القائمة.');
-  const exam = await db.getExam(target);
-  if (!exam) return send(u.id, `لا يوجد موعد برقم ${target}. الأرقام في /queue`);
-  const later = exam.status === 'active' && !exam.confirmed_at && !force ? (await db.gapsAround(exam)).next : null;
-  if (later) {
-    await send(u.id, `⚠️ <b>انتبه قبل الإغلاق</b>\n${LINE}\n${examText(exam)}\n⚪ <b>هذا الموعد غير مؤكد بعد</b>، ` +
-      `لكن الموعد الذي بعده في نفس الفرع مؤكد: 🟢 <b>${fmtLong(later)}</b>\n\n${HOW_TO_CONFIRM}`,
+// ───────────── إنهاء موعد: سؤالان، ولكل سؤال زر تراجع ─────────────
+
+async function finishQuestion(e) {
+  const later = e.confirmed_at ? null : (await db.gapsAround(e)).next;
+  const notes = [
+    e.exam_date > today() && `⚠️ <b>تاريخ هذا الامتحان لم يأتِ بعد</b> (${relative(e.exam_date)}).`,
+    later && `⚠️ <b>هذا الموعد غير مؤكد بعد</b>، لكن بعده في نفس الفرع موعد مؤكد: 🟢 <b>${fmtLong(later)}</b>\n${HOW_TO_CONFIRM}`,
+  ].filter(Boolean);
+  return [
+    `❓ <b>السؤال 1 من 2</b>\n<b>هل تم الانتهاء من هذا الموعد؟</b>\n${LINE}\n${await examDetails(e)}${notes.map((n) => `\n\n${n}`).join('')}`,
+    inline([btn('✅ نعم، انتهى', `q1y:${e.id}`, 'success')], later ? [confirmButton(e)] : [], [btn('↩️ تراجع', `q1n:${e.id}`)]),
+  ];
+}
+async function experienceQuestion(e) {
+  const nobody = !(await db.examStudents(e.id)).length;
+  return [
+    `❓ <b>السؤال 2 من 2</b>\n<b>هل سجلت تجربة الطالب؟</b>\n${LINE}\n${await examDetails(e)}` +
+    (nobody ? '\n\nℹ️ لا يوجد طلاب مؤكدون لهذا الموعد عندنا.' : ''),
     inline(
-      [btn('✅ أؤكده بنفسي وأغلقه', `cd:${target}`, 'success')],
-      [btn('🏁 أغلقه بدون تأكيد', `df:${target}`, 'danger')],
-      [btn('↩️ اتركه مفتوحاً', 'xn')],
-    ));
-    return false;
+      [btn('✅ نعم، سجلتها', `q2y:${e.id}`, 'success'), btn('⏳ لا، ليس بعد', `q2n:${e.id}`, 'danger')],
+      nobody ? [btn('⏭ لا توجد تجربة، تابع', `q2y:${e.id}`)] : [],
+      [btn('↩️ تراجع', `q2b:${e.id}`)],
+    ),
+  ];
+}
+
+/** /done بدون رقم: من أي فرع؟ لأن لكل فرع موعده المستحق. */
+async function chooseDone(u) {
+  const due = duePerBranch(await db.queue());
+  if (!due.length) return send(u.id, 'لا توجد مواعيد مفتوحة.');
+  await send(u.id, `🏁 <b>أي موعد انتهى؟</b>\n${LINE}\n${due.map(dueLine).join('\n')}`, inline(...branchButtons(due, (e) => `done:${e.id}`)));
+}
+async function done(u, id) {
+  const e = await activeExam(u, id);
+  if (e) await send(u.id, ...(e.awaiting_at ? await experienceQuestion(e) : await finishQuestion(e)));
+}
+/** خطوة داخل رسالة السؤال نفسها. */
+async function doneStep(u, id, step) {
+  const e = await activeExam(u, id);
+  if (!e) return removeButtons(u);
+  const title = `${esc(e.country)} – ${esc(e.city)}، ${fmt(e.exam_date)}`;
+  if (step === 'q1n') return edit(u, `↩️ <b>تم التراجع.</b> الموعد ما زال مفتوحاً:\n${title}`);
+  if (step === 'q1y') {
+    await db.setAwaiting(id, true);
+    return edit(u, ...await experienceQuestion({ ...e, awaiting_at: 1 }));
   }
-  if (!await db.setExamDone(target, true)) return next(u, `ℹ️ الموعد رقم ${target} ليس في القائمة النشطة.\n\n`);
-  await next(u, `✅ <b>انتهى:</b> ${esc(exam.country)} – ${esc(exam.city)}، ${fmt(exam.exam_date)}\n\n`, target);
-  await gapAlert(u.id, exam, true);
-  return true;
+  if (step === 'q2b') {
+    await db.setAwaiting(id, false);
+    return edit(u, ...await finishQuestion({ ...e, awaiting_at: null }));
+  }
+  if (step === 'q2n') {
+    await db.setAwaiting(id, true);
+    return edit(u, `⏳ <b>ننتظر تجربة الطالب.</b> الموعد ما زال مفتوحاً:\n${title}\n\n` +
+      `سأسألك مرة أخرى كل يوم الساعة ${EXAM_OVER_HOUR}:00 بتوقيت ألمانيا: هل سجلت تجربة الطالب؟`,
+    inline([btn('✅ سجلتها الآن', `q2y:${id}`, 'success')], [btn('↩️ تراجع', `q2b:${id}`)]));
+  }
+  if (!await db.setExamDone(id, true)) return;
+  await edit(u, `✅ <b>انتهى الموعد وسُجلت التجربة:</b>\n${title}`);
+  await showBranch(u, e.branch_id, '', id);
+  await gapAlert(u.id, e, true);
 }
 
 /** طلبات التسجيل وطلبات التأجيل/الإلغاء في قائمتين منفصلتين. */
@@ -514,8 +583,8 @@ async function activeExam(u, id) {
 
 const ADMIN_COMMANDS = [
   ['admin', '🛠 لوحة التحكم'],
-  ['next', '⏭ الموعد المستحق الآن'],
-  ['done', '✅ انتهى الموعد، أرني القادم'],
+  ['next', '⏭ المستحق الآن في كل فرع'],
+  ['done', '🏁 إنهاء موعد'],
   ['pending', '📥 طلبات تسجيل المواعيد'],
   ['changes', '🔄 طلبات التأجيل والإلغاء'],
   ['queue', '🗓 كل المواعيد'],
@@ -570,11 +639,11 @@ export async function claimAdmin(u) {
 const ADD_USAGE = 'الصيغة:\n<code>/add\n05.09.2026 | العراق | أربيل</code>';
 const BRANCH_USAGE = 'الصيغة:\n<code>/addbranch\nالعراق | أربيل | Irak | Erbil</code>';
 
-const COMMANDS = {
+export const COMMANDS = {
   admin: panel,
   help: (u) => send(u.id, ADMIN_HELP),
   setup,
-  next: (u) => next(u),
+  next: showDue,
   pending,
   changes,
   queue,
@@ -582,7 +651,7 @@ const COMMANDS = {
   branches,
   export: exportXlsx,
   done: (u, arg) => {
-    if (!arg) return done(u);
+    if (!arg) return chooseDone(u);
     return /^\d{1,9}$/.test(arg) ? done(u, Number(arg)) : send(u.id, 'اكتب: <code>/done</code> أو <code>/done 12</code>');
   },
   add: (u, arg) => eachLine(u, arg, ADD_USAGE, (line) => {
@@ -629,14 +698,19 @@ export async function adminCallback(u, data) {
   const id = Number(a);
   const actions = {
     a: () => VIEWS[a]?.(u),
-    done: async () => { if (await done(u, id) === true) await removeButtons(u); },
-    df: async () => { await removeButtons(u); await done(u, id, true); },
-    cd: async () => { await removeButtons(u); await db.confirmExam(id); await done(u, id); },
+    done: () => done(u, id),
+    q1y: () => doneStep(u, id, action),
+    q1n: () => doneStep(u, id, action),
+    q2y: () => doneStep(u, id, action),
+    q2n: () => doneStep(u, id, action),
+    q2b: () => doneStep(u, id, action),
+    br: () => showBranch(u, id),
     cf: () => confirmExam(u, id),
     xi: () => showExam(u, id),
     undo: async () => {
       await removeButtons(u);
-      await next(u, await db.setExamDone(id, false) ? '↩️ تم التراجع.\n\n' : '');
+      const e = await db.getExam(id);
+      if (e) await showBranch(u, e.branch_id, await db.setExamDone(id, false) ? '↩️ <b>تم التراجع.</b> عاد الموعد إلى القائمة.\n\n' : '');
     },
     xd: () => askExam(u, id, false),
     xx: () => askExam(u, id, true),

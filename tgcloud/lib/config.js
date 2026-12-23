@@ -14,6 +14,7 @@ export const MAX_FILE_MB = 10;
 export const MAX_PENDING = 5;        // أقصى عدد طلبات قيد المراجعة لكل طالب
 export const MAX_DAYS_AHEAD = 548;   // أبعد تاريخ امتحان مقبول
 export const REMIND_DAYS = 7;        // التذكير اليومي يعرض المواعيد خلال هذه المدة
+export const URGENT_DAYS = 2;        // تنبيه عاجل قبل الامتحان بهذه الأيام
 export const REMIND_HOUR = 9;        // ساعة التذكير بتوقيت ألمانيا
 export const EXAM_OVER_HOUR = 14;    // بعد هذه الساعة (توقيت ألمانيا) نعتبر امتحان اليوم انتهى
 // المنصة توقف أي تشغيل يتجاوز 3 ثوانٍ، لذلك تُرسل الإشعارات على دفعات متوازية صغيرة

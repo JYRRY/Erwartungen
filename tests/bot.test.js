@@ -14,7 +14,8 @@ import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
 import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
 import { clean, format } from '../tgcloud/lib/format.js';
 import { parseBranch, parseBranchNames } from '../tgcloud/lib/tg.js';
-import { ar } from '../tgcloud/lib/texts.js';
+import { ADMIN_HELP, ar } from '../tgcloud/lib/texts.js';
+import { COMMANDS } from '../tgcloud/lib/admin.js';
 import { de } from '../tgcloud/lib/texts-de.js';
 
 const OWNER = 1;
@@ -49,6 +50,13 @@ const join2 = (id) => { world.channel.set(id, 'member'); world.group.set(id, 'me
 async function begin(id, lang = 'ar') {
   await say(id, '/start');
   if (/Wähle deine Sprache/.test(last(id))) await press(id, `lang:${lang}`);
+}
+
+/** ينهي موعداً: نعم انتهى، نعم سجلت التجربة */
+async function finish(id) {
+  await say(OWNER, `/done ${id}`);
+  await press(OWNER, `q1y:${id}`);
+  await press(OWNER, `q2y:${id}`);
 }
 
 /** يسجل طالباً كاملاً ويقدم طلب موعد */
@@ -235,6 +243,8 @@ test('المعهد أجّل الموعد: ينتقل كل الطلاب ويصل�
   assert.equal(sentTo(7).length, 0);
   assert.deepEqual(await moved(), [{ exam_date: addDays(today(), 45) }]);
   await say(OWNER, '/next');
+  assert.match(last(OWNER), /المستحق الآن في كل فرع \(1\)[\s\S]*🟢 <b>أربيل<\/b>/);
+  await press(OWNER, 'br:1');
   assert.ok(['@user5', '@user6', '@user7'].every((n) => last(OWNER).includes(n)));
 });
 
@@ -249,7 +259,7 @@ test('المعهد ألغى الموعد', async () => {
   assert.match(last(6), /المعهد ألغى هذا الموعد/);
   assert.equal((await exam(1)).status, 'cancelled');
   await say(OWNER, '/next');
-  assert.match(last(OWNER), /لا توجد مواعيد أخرى/);
+  assert.match(last(OWNER), /لا توجد مواعيد مفتوحة/);
 });
 
 test('لا يمكن لطالب تغيير موعد غيره أو استخدام أوامر الأدمن', async () => {
@@ -268,23 +278,52 @@ test('لا يمكن لطالب تغيير موعد غيره أو استخدام 
   assert.match(last(6), /انتهت هذه الخطوة/);
 });
 
-test('/add و /done والتراجع: دائماً الموعد الأقرب', async () => {
+test('/add و /next لكل فرع، وسؤالا الإنهاء مع التراجع', async () => {
   await say(OWNER, `/add\n${inDays(20)} | الأردن | عمّان\n${inDays(10)} | العراق | أربيل\n٠٥.٠٩.٢٠٢٧، مصر، القاهرة\nسطر خطأ`);
   assert.match(last(OWNER), /تم حفظ: <b>3<\/b>/);
   assert.match(last(OWNER), /سطر خطأ/);
-  await say(OWNER, '/next');
-  assert.match(last(OWNER), /أربيل/);
+  await say(OWNER, `/add\n${inDays(25)} | العراق | أربيل\n${inDays(26)} | الأردن | عمّان`);
+  await say(OWNER, '/next');                                    // أقرب موعد من كل فرع، مرتبة بالتاريخ
+  const due = last(OWNER);
+  assert.ok(due.indexOf(inDays(10)) > 0 && due.indexOf(inDays(10)) < due.indexOf(inDays(20)) && due.includes('القاهرة'));
+  assert.ok(!due.includes(inDays(25)) && !due.includes(inDays(26)));
+  const erbil = buttons(OWNER)[0].callback_data;
+  await press(OWNER, erbil);
+  assert.ok(last(OWNER).includes(inDays(10)) && last(OWNER).includes(inDays(25)) && !last(OWNER).includes('عمّان'));
+
   await say(OWNER, '/done');
-  assert.match(last(OWNER), /انتهى:<\/b> العراق – أربيل[\s\S]*عمّان/);
+  assert.match(last(OWNER), /أي موعد انتهى/);
+  await press(OWNER, 'done:2');
+  assert.match(last(OWNER), /السؤال 1 من 2[\s\S]*هل تم الانتهاء[\s\S]*لم يأتِ بعد/);
+  await press(OWNER, 'q1n:2');
+  assert.match(last(OWNER), /تم التراجع/);
+  assert.equal((await exam(2)).awaiting_at, null);
+  await press(OWNER, 'done:2');
+  await press(OWNER, 'q1y:2');
+  assert.match(last(OWNER), /السؤال 2 من 2[\s\S]*هل سجلت تجربة الطالب/);
+  await press(OWNER, 'q2b:2');                                  // تراجع إلى السؤال الأول
+  assert.match(last(OWNER), /السؤال 1 من 2/);
+  await press(OWNER, 'q1y:2');
+  await press(OWNER, 'q2n:2');
+  assert.match(last(OWNER), /ننتظر تجربة الطالب/);
+  assert.equal((await exam(2)).status, 'active');
+  await press(OWNER, 'done:2');                                 // السؤال الأخير فقط
+  assert.match(last(OWNER), /السؤال 2 من 2/);
+  await press(OWNER, 'q2y:2');
+  assert.equal((await exam(2)).status, 'done');
+  assert.match(last(OWNER), /المستحق الآن في أربيل/);
+  assert.ok(last(OWNER).includes(inDays(25)));                  // التالي في نفس الفرع
+  await press(OWNER, 'q2y:2');
+  assert.match(last(OWNER), /لا يوجد موعد نشط/);
   await press(OWNER, 'undo:2');
-  assert.match(last(OWNER), /تراجع[\s\S]*أربيل/);
-  await say(OWNER, '/done 1');
-  assert.match(last(OWNER), /عمّان[\s\S]*القادم المستحق[\s\S]*أربيل/);
+  assert.match(last(OWNER), /تم التراجع[\s\S]*أربيل/);
+  assert.equal((await exam(2)).awaiting_at, null);
+  await finish(1);
   await say(OWNER, `/move 2 ${inDays(12)}`);
   assert.match(last(OWNER), /تم التأجيل/);
   await say(OWNER, '/queue');
   assert.ok(last(OWNER).includes(inDays(12)) && !last(OWNER).includes(inDays(10)));
-  await say(OWNER, '/drop 4');
+  await say(OWNER, `/drop ${(await db.get(sql`SELECT id FROM exams WHERE exam_date = ${addDays(today(), 12)}`)).id}`);
   assert.match(last(OWNER), /أُلغي/);
   await say(OWNER, '/drop 999');
   assert.match(last(OWNER), /لا يوجد موعد نشط/);
@@ -338,7 +377,7 @@ test('التذكير اليومي مرة واحدة، وتنبيه الساعة 
   await daily({}, {});
   await drainTasks();
   assert.equal(sentTo(OWNER).length, 1);
-  assert.match(last(OWNER), /طلبات تسجيل بانتظارك: 1[\s\S]*أربيل/);
+  assert.match(last(OWNER), /عاجل[\s\S]*أربيل[\s\S]*طلبات تسجيل بانتظارك: 1/);   // الامتحان بعد يومين
   assert.equal(sentTo(5).length, 0);
 
   calls.length = 0;
@@ -355,11 +394,14 @@ test('التذكير اليومي مرة واحدة، وتنبيه الساعة 
   assert.match(last(5), /لا تنسَ أن تخبر الأدمن عن تجربتك[\s\S]*@user1/);
   assert.equal(buttons(5).at(-1).url, 'https://t.me/user1');
   assert.equal(sentTo(6).length, 0);                         // لم يؤكد الأدمن طلبه
+  await press(OWNER, 'q1y:1');
+  await press(OWNER, 'q2n:1');
   calls.length = 0;
   mock.timers.setTime(at(4, 13));
   await examday({}, {});
-  await daily({}, {});
   await drainTasks();
+  assert.match(last(OWNER), /السؤال 2 من 2/);                // يعود للسؤال الأخير فقط
+  await daily({}, {});
   assert.equal(sentTo(5).length, 0);                         // مرة واحدة فقط
   assert.match(last(OWNER), /انتهى امتحانها/);
 });
@@ -392,9 +434,10 @@ test('البوت ليس مشرفاً: تنبيه الأدمن مرة واحدة 
 
 test('نفس التحديث لا يُنفذ مرتين، ورسائل المجموعة تُتجاهل', async () => {
   await say(OWNER, `/add\n${inDays(5)} | أ أ | ب ب\n${inDays(6)} | أ أ | ب ب`);
-  await say(OWNER, '/done', 5000);
-  await say(OWNER, '/done', 5000);
-  assert.equal((await db.all(sql`SELECT 1 FROM exams WHERE status = 'done'`)).length, 1);
+  const before = calls.length;
+  await say(OWNER, '/queue', 5000);
+  await say(OWNER, '/queue', 5000);
+  assert.equal(calls.length, before + 1);
   const n = calls.length;
   await onMessage({ from: from(9), chat: { id: -200, type: 'supergroup' }, text: '/start' }, { update: { update_id: 1e6 } });
   assert.equal(calls.length, n);
@@ -630,8 +673,7 @@ test('استفسار: كل الحالات، دون كشف أن طالباً آخ
   assert.match(await ask(5, erbil, inDays(30)), /طلبك لهذا الموعد مسجل[\s\S]*بعد حوالي 20 يوماً/);
   await say(5, '/status');
   assert.match(last(5), /مؤكد\n⏳ التوقعات بعد حوالي 20 يوماً/);
-  await say(OWNER, '/done 2');
-  await press(OWNER, 'df:2');
+  await finish(2);
   assert.match(await ask(6, erbil, inDays(20)), /انتهى العمل/);
   assert.match(await ask(6, erbil, inDays(30)), /هو التالي/);
 
@@ -860,15 +902,16 @@ test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تل
   assert.ok(!sentTo(OWNER).some((t) => t.includes('يوجد موعد غير مؤكد')));
 
   calls.length = 0;
-  await say(OWNER, '/done 1');                                               // المؤكد يُغلق، والتالي غير مؤكد
+  await finish(1);                                                           // المؤكد يُغلق، والتالي غير مؤكد
   assert.equal((await exam(1)).status, 'done');
   assert.match(last(OWNER), /يوجد موعد غير مؤكد وبعده موعد مؤكد/);
   await press(OWNER, 'done:2');
-  assert.equal((await exam(2)).status, 'active');
   assert.ok(last(OWNER).includes('هذا الموعد غير مؤكد بعد') && last(OWNER).includes(inDays(30)));
-  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data), ['cd:2', 'df:2', 'xn']);
-  await press(OWNER, 'cd:2');
-  assert.deepEqual([(await exam(2)).status, (await exam(2)).admin_confirmed], ['done', 1]);
+  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data), ['q1y:2', 'cf:2', 'q1n:2']);
+  await press(OWNER, 'cf:2');
+  assert.equal((await exam(2)).admin_confirmed, 1);
+  await finish(2);
+  assert.equal((await exam(2)).status, 'done');
 
   await say(OWNER, '/confirm 4');
   assert.ok(sentTo(OWNER).some((t) => t.includes('أكّدت هذا الموعد')));
@@ -876,7 +919,7 @@ test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تل
   assert.match(last(OWNER), /أكّده الأدمن/);
   await say(OWNER, '/confirm 4');
   assert.match(last(OWNER), /مؤكد من قبل/);
-  await say(OWNER, '/done 5');                                               // فرع بلا أي موعد مؤكد: إغلاق عادي
+  await finish(5);
   assert.equal((await exam(5)).status, 'done');
 });
 
@@ -887,6 +930,12 @@ test('حذف طلب طالب لا يلغي تأكيد الأدمن', async () =>
   await press(OWNER, 'ok:1');
   await press(OWNER, 'dr:1');
   assert.ok((await exam(1)).confirmed_at);
+});
+
+test('كل أمر للأدمن مشروح في /help، وكل أمر في القائمة موجود', async () => {
+  for (const name of Object.keys(COMMANDS)) assert.match(ADMIN_HELP, new RegExp(`/${name}\\b`), `أضف /${name} إلى ADMIN_HELP`);
+  await say(OWNER, '/help');
+  assert.ok(last(OWNER).length < 4096);
 });
 
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {

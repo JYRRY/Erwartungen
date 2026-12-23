@@ -34,6 +34,7 @@ export const exams = table('exams', {
   status:    text('status').notNull().default('active'), // active / done / postponed / cancelled
   confirmedAt: integer('confirmed_at'),            // فارغ = أضافه الأدمن ولم يثبته أي طالب بدليل بعد
   adminConfirmed: integer('admin_confirmed'),      // 1 = أكده الأدمن بنفسه، فلا يتغير بحذف طلب طالب
+  awaitingAt: integer('awaiting_at'),              // انتهى الامتحان، وننتظر تجربة الطالب قبل الإغلاق
   doneAt:    integer('done_at'),
   createdAt: createdAt(),
 }, (t) => ({

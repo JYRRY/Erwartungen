@@ -1,6 +1,6 @@
 // التذكير اليومي للأدمن الساعة 9 صباحاً بتوقيت ألمانيا (الجدولة في tgcloud.jsonc)
 import { kv } from 'sdk';
-import { REMIND_DAYS, REMIND_HOUR } from '../lib/config.js';
+import { REMIND_DAYS, REMIND_HOUR, URGENT_DAYS } from '../lib/config.js';
 import { addDays, hourNow, today } from '../lib/dates.js';
 import { newInquiries } from '../lib/admin.js';
 import { pendingCount, queue } from '../lib/store.js';
@@ -24,14 +24,17 @@ export default async function () {
   const gaps = exams.filter((e) => !e.confirmed_at && e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS) &&
     exams.some((x) => x.branch_id === e.branch_id && x.confirmed_at && x.exam_date > e.exam_date));
   const past = exams.filter((e) => e.exam_date < t);
-  const soon = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS));
+  // آخر فرصة لتنزيل التوقعات قبل الامتحان
+  const urgent = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, URGENT_DAYS));
+  const soon = exams.filter((e) => e.exam_date > addDays(t, URGENT_DAYS) && e.exam_date <= addDays(t, REMIND_DAYS));
   const parts = [
+    urgent.length && `🚨 <b>عاجل! امتحانات اليوم أو خلال يومين. هل نزلت توقعاتها؟</b>\n\n${list(urgent)}`,
     pending && `📥 <b>طلبات تسجيل بانتظارك: ${pending}</b> – /pending`,
     changes && `🔄 <b>طلبات تأجيل أو إلغاء بانتظارك: ${changes}</b> – /changes`,
     asked && `🔎 <b>استفسارات جديدة: ${asked}</b> – /inquiries`,
     soon.length && `🔥 <b>توقعات مستحقة خلال ${REMIND_DAYS} أيام:</b>\n\n${list(soon)}`,
     gaps.length && `⚠️ <b>غير مؤكدة، لكن بعدها موعد مؤكد في نفس الفرع:</b>\n\n${list(gaps)}\n\nللتأكيد بنفسك: /exam ثم الرقم من /queue`,
-    past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أرسل /done:</b>\n\n${list(past)}`,
+    past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أغلقها عبر /done:</b>\n\n${list(past)}`,
   ].filter(Boolean);
   if (parts.length) await notifyAdmin(`☀️ <b>تذكيرك اليومي</b>\n\n${parts.join('\n\n━━━━━━━━━━━━━━\n\n')}`);
 }

@@ -35,6 +35,10 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   admin sees that (`/inquiries`). The bot must not claim to publish predictions; the channel does.
 - `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved or the
   admin confirms it (`/confirm`, `admin_confirmed = 1`). `gapsAround` finds unconfirmed dates before a confirmed one.
+- Finishing an exam asks two questions; "no experience yet" sets `exams.awaiting_at`, and the 2 pm task then asks only
+  the second question every day until it is answered.
+- Every admin command must be explained in `ADMIN_HELP` (`lib/texts.js`); a test enforces it.
+- goethe.de refuses automated requests (403). Do not scrape it or work around the refusal.
 - Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.
 
