@@ -27,6 +27,10 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   each line and swaps plain emoji for Telegram custom emoji (needs the owner's Premium; falls back to plain).
   Write texts with normal emoji. A new emoji needs an id in `lib/emoji.js` (a test checks this). Start a line
   with `\u200E`/`\u200F` only for a sentence in the other language.
+- The bot works in private chats only. In the discussion group it just answers an @mention, in German, with
+  links to the private chat (`lib/group.js`); it must ignore the channel's own auto-forwarded posts.
+- Numbers shown to the admin for requests and inquiries are positions (1, 2, 3 …) computed on the fly and shift
+  after a deletion. Buttons must carry the internal `id`, never the shown number.
 - Inquiries (`/frage`): never tell the asking student that another student confirmed the date. Only the
   admin sees that (`/inquiries`). The bot must not claim to publish predictions; the channel does.
 - `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved.

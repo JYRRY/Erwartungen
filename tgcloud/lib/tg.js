@@ -31,6 +31,11 @@ async function formatted(text, reply_markup, call) {
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 export const send = (chat_id, text, reply_markup) =>
   formatted(text, reply_markup, (m) => api.sendMessage({ chat_id, ...m, ...NO_PREVIEW }));
+/** رد على رسالة في مجموعة. */
+export const reply = (message, text, reply_markup) => formatted(text, reply_markup, (m) => api.sendMessage({
+  chat_id: message.chat.id, ...m, ...NO_PREVIEW,
+  reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
+}));
 /** ملف أو صورة بنص منسق: method = sendDocument / sendPhoto */
 export const sendFile = (method, params, caption) =>
   formatted(caption, undefined, ({ text, ...m }) => api[method]({ ...params, ...m, caption: text }));

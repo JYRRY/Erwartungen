@@ -730,6 +730,103 @@ test('لصق أمر من المساعدة مع علامات اتجاه مخفي�
   assert.match(last(OWNER), /تم حفظ: <b>1</);
 });
 
+const inGroup = (id, text, extra = {}) => {
+  const at = text.search(/@JYRYErwartungenAI/i);
+  const start = text.startsWith('/') ? 0 : at;
+  const entities = at < 0 ? [] : [{ type: text.startsWith('/') ? 'bot_command' : 'mention', offset: start, length: at + 18 - start }];
+  const message = { message_id: 77, from: from(id), chat: { id: -200, type: 'supergroup' }, text, entities, ...extra };
+  return onMessage(message, { update: { update_id: ++updateId, message } });
+};
+
+test('منشن في قناة المناقشة: رد ألماني واحد مع زرين إلى الخاص', async () => {
+  await inGroup(5, 'مرحبا @JYRYErwartungenAI متى تنزل توقعاتي؟');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].chat_id, -200);
+  assert.equal(calls[0].reply_parameters.message_id, 77);
+  assert.match(last(-200), /^👋 <b>Hallo Student5!<\/b>[\s\S]*Erwartungen[\s\S]*privaten Chat/);
+  assert.doesNotMatch(last(-200), /[\u0600-\u06FF]/);
+  assert.deepEqual(buttons(-200).map((b) => b.url), ['https://t.me/JYRYErwartungenAI?start=frage', 'https://t.me/JYRYErwartungenAI?start=termin']);
+  await inGroup(5, '@jyryerwartungenai');                      // نفس الشخص خلال دقيقة
+  assert.equal(calls.length, 1);
+  await inGroup(6, '/start@JYRYErwartungenAI');
+  assert.equal(calls.length, 2);
+
+  await inGroup(7, 'رسالة عادية');
+  await inGroup(7, 'Info @JYRYErwartungenAI', { is_automatic_forward: true, sender_chat: { id: -100 } });
+  await inGroup(7, '@JYRYErwartungenAI', { chat: { id: -999, type: 'supergroup' } });
+  assert.equal(calls.length, 2);
+  assert.equal((await db.all(sql`SELECT 1 FROM students WHERE tg_id = 5`)).length, 0);
+});
+
+test('زر من المناقشة يفتح الاستفسار مباشرة بعد إكمال التسجيل', async () => {
+  await say(OWNER, '/addbranch\nالعراق | أربيل | Irak | Erbil');
+  await say(5, '/start frage');
+  await press(5, 'lang:de');
+  join2(5);
+  await press(5, 'sub');
+  await say(5, 'a@gmail.com');
+  assert.match(last(5), /Termin abfragen/);
+  await say(5, '/start');
+  assert.match(last(5), /Was möchtest du tun/);
+  await say(5, '/start termin');
+  assert.match(last(5), /In welchem <b>Land/);
+  await say(5, '/start hack');
+  assert.match(last(5), /Was möchtest du tun/);
+});
+
+test('الحذف بالرقم وإعادة الترقيم من 1 بلا فراغات', async () => {
+  for (const id of [5, 6, 7]) await register(id);
+  for (const id of [1, 2, 3]) await press(OWNER, `ok:${id}`);
+  await press(5, 'chc:1');
+  await pdf(5, 'mail');
+  calls.length = 0;
+  await press(5, 'submit');
+  assert.ok(sentTo(OWNER).some((t) => t.includes('طلب إلغاء موعد #1')));      // ترقيم مستقل لقائمة التغيير
+
+  await say(OWNER, '/delrequest');
+  assert.match(last(OWNER), /delinquiry/);
+  await say(OWNER, '/delrequest 9');
+  assert.match(last(OWNER), /لا يوجد طلب برقم 9/);
+  await say(OWNER, '/delrequest 1');
+  assert.match(last(OWNER), /حذف طلب التسجيل #1 نهائياً[\s\S]*@user5/);
+  const data = buttons(OWNER)[0].callback_data;
+  calls.length = 0;
+  await press(OWNER, data);
+  assert.match(last(OWNER), /حُذف طلب التسجيل #1/);
+  assert.equal(sentTo(5).length, 0);
+  await say(OWNER, '/delrequest 1');
+  assert.match(last(OWNER), /#1 نهائياً[\s\S]*@user6/);                      // الثاني صعد إلى رقم 1
+  assert.ok((await exam(1)).confirmed_at);
+  await press(OWNER, buttons(OWNER)[0].callback_data);
+  await say(OWNER, '/delrequest 1');
+  await press(OWNER, buttons(OWNER)[0].callback_data);
+  assert.equal((await exam(1)).confirmed_at, null);                          // لم يبق أي طالب مؤكد
+  assert.equal((await db.all(sql`SELECT 1 FROM proofs`)).length, 1);
+  await press(OWNER, data);
+  assert.match(last(OWNER), /محذوف من قبل/);
+  await press(OWNER, 'ok:1');                                                // زر في رسالة قديمة
+  assert.match(calls.at(-1).text, /هذا الطلب محذوف/);
+  await register(8, { date: inDays(33) });
+  assert.ok(sentTo(OWNER).some((t) => t.includes('طلب تسجيل موعد #1')));
+  await say(OWNER, '/delchange 1');
+  await press(OWNER, buttons(OWNER)[0].callback_data);
+  await say(OWNER, '/changes');
+  assert.match(last(OWNER), /لا توجد طلبات تأجيل/);
+
+  for (const d of [3, 4, 5]) { await press(6, 'qb:1'); await say(6, inDays(d)); }
+  await say(OWNER, '/delinquiry 2');
+  assert.ok(last(OWNER).includes(inDays(4)));
+  await press(OWNER, buttons(OWNER)[0].callback_data);
+  await say(OWNER, '/delinquiry 2');
+  assert.ok(last(OWNER).includes(inDays(5)));
+  await say(OWNER, '/inquiries');
+  assert.match(last(OWNER), /<b>2<\/b>[\s\S]*<b>1<\/b>/);
+  assert.doesNotMatch(last(OWNER), /<b>3<\/b>\./);
+  await say(6, '/delrequest 1');
+  assert.match(last(6), /لم أفهم/);
+  await say(OWNER, '/export');
+});
+
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {
   for (const id of [5, 6, 7]) await register(id);
   calls.length = 0;

@@ -411,16 +411,28 @@ async function setLanguage(u, lang) {
       scope: { type: 'chat', chat_id: u.id },
     }).catch((e) => console.warn(`setMyCommands failed: ${e.description ?? e.message}`));
   }
-  if (!await ready(u)) return;
-  if (askedBranch(u)) return inquiryDate(u, askedBranch(u));
+  if (askedBranch(u)) return await ready(u) ? inquiryDate(u, askedBranch(u)) : undefined;
   const draft = await db.getDraft(u.id);
-  await (draft ? resume(u, draft) : menu(u));
+  if (!draft) return start(u);
+  if (await ready(u)) await resume(u, draft);
 }
 
 // ───────────── التوجيه ─────────────
 
+/** زر من قناة المناقشة (t.me/…?start=frage) يُحفظ حتى يكتمل التسجيل، ثم يفتح ما أراده الطالب مباشرة. */
+const INTENTS = { frage: (u) => startInquiry(u), termin: startNew };
+async function saveIntent(u, text) {
+  const intent = /^\/start (\w+)$/.exec(text ?? '')?.[1];
+  if (!Object.hasOwn(INTENTS, intent ?? '')) return;
+  u.intent = intent;                                       // قراءة kv قد تتأخر لحظة عن الكتابة
+  await kv.set(`intent:${u.id}`, intent, { ttl: 86400 });
+}
 async function start(u) {
-  if (await ready(u)) await menu(u);
+  if (!await ready(u)) return;
+  const intent = u.intent ?? await kv.get(`intent:${u.id}`);
+  if (!intent) return menu(u);
+  await kv.delete(`intent:${u.id}`);
+  await INTENTS[intent](u);
 }
 
 const COMMANDS = {
@@ -441,6 +453,7 @@ const COMMANDS = {
 };
 
 export async function studentMessage(u, message) {
+  await saveIntent(u, message.text);
   // قبل أي شيء: اللغة. هكذا لا يصل رد بالعربية لمن لا يفهمها
   if (!u.student.lang && !/^\/(arabic|deutsch)\b/.test(message.text ?? '')) return pickLanguage(u);
   if (message.web_app_data) return onDate(u, message.web_app_data.data);

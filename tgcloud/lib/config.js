@@ -1,6 +1,7 @@
 // الريبو عام: لا تضع هنا أي توكن أو كلمة سر.
 
 export const CHANNEL = '@JYRYGROUP';
+export const BOT_USERNAME = 'JYRYErwartungenAI';
 export const CHANNEL_LINK = 'https://t.me/JYRYGROUP';
 export const DISCUSSION_LINK = 'https://t.me/+O7svcUYujCc0MWFk';
 

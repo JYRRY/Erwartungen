@@ -59,6 +59,11 @@ export const ar = {
     'التوقعات تنزل في قناة JYRY GROUP في الوقت المناسب.\n\nاضغط START للبدء 👇',
   shortDescription: 'تسجيل مواعيد Goethe B2 Schreiben – JYRY GROUP',
   languageSet: '✅ لغة البوت الآن: <b>العربية</b>\n\n\u200EFür Deutsch: /deutsch',
+  // الرد على المنشن في قناة المناقشة. البوت يستخدم النص الألماني هناك.
+  groupReply: (name) =>
+    `👋 <b>أهلاً ${esc(name)}!</b>\n\nهل تريد الاستفسار عن موعد توقعات قسم الكتابة (Schreiben) أو تسجيل موعد امتحانك؟\n\n` +
+    '🔒 تواصل معي في <b>المحادثة الخاصة</b>. اضغط على أحد الزرين 👇',
+
   // ── الاشتراك والتسجيل ──
   subscribe: (name) =>
     `أهلاً ${esc(name)} 👋\n\nأنا بوت <b>JYRY ERWARTUNGEN</b>. أسجّل مواعيد امتحان الكتابة <b>Goethe B2 Schreiben</b> ` +
@@ -265,6 +270,11 @@ export const ADMIN_HELP = `🛠 <b>أوامر الأدمن</b>
 /queue – كل المواعيد القادمة
 /inquiries – استفسارات الطلاب: من سجّل ومن لم يسجّل
 /export – ملف Excel بكل البيانات
+
+<b>حذف من القوائم وExcel</b> (الرقم من عمود «رقم»)
+<code>/delrequest 1</code> – طلب تسجيل
+<code>/delchange 1</code> – طلب تأجيل أو إلغاء
+<code>/delinquiry 1</code> – استفسار
 
 <b>إضافة مواعيد غير مؤكدة</b> ⚪ مثلاً من موقع Goethe (سطر لكل موعد)
 <code>/add

@@ -11,8 +11,10 @@ import {
 } from './tg.js';
 import { buildXlsx } from './xlsx.js';
 
-/** رقم الطلب. علامة الاتجاه المخفية تمنع ظهوره 1# داخل النص العربي. */
-const num = (id) => `\u200E#${id}`;
+/** رقم الطلب المتسلسل كما في Excel. علامة الاتجاه المخفية تمنع ظهوره 1# داخل النص العربي. */
+const num = async (r) => `\u200E#${await db.requestNumber(r)}`;
+const LIST = { new: 'طلب التسجيل', postpone: 'طلب التغيير', cancel: 'طلب التغيير' };
+const name = async (r) => `${LIST[r.kind]} ${await num(r)}`;
 const LINE = '━━━━━━━━━━━━━━';
 const TITLES = { new: '📥 طلب تسجيل موعد', postpone: '🔄 طلب تأجيل موعد', cancel: '🚫 طلب إلغاء موعد' };
 const EXPECTED_NAME = /buchungsbest(ä|ae|a)tigung|pr(ü|ue|u)fungseinladung/i;
@@ -33,7 +35,7 @@ export async function sendRequestCard(r) {
   const exam = r.exam_id ? await db.getExam(r.exam_id) : null;
   const when = (d) => `<b>${fmtLong(d)}</b> (${relative(d)})`;
   const lines = [
-    `<b>${TITLES[r.kind]} ${num(r.id)}</b>`,
+    `<b>${TITLES[r.kind]} ${await num(r)}</b>`,
     LINE,
     `👤 <b>الاسم:</b> ${esc(s.first_name)}`,
     `🔗 <b>اليوزر:</b> ${s.username ? `@${esc(s.username)}` : '—'}`,
@@ -50,8 +52,9 @@ export async function sendRequestCard(r) {
   await send(admin.id, lines.join('\n'));
 
   let failed = 0;
+  const title = await name(r);
   for (const [i, p] of proofs.entries()) {
-    const caption = `📎 دليل ${i + 1}/${proofs.length} – طلب ${num(r.id)}`;
+    const caption = `📎 دليل ${i + 1}/${proofs.length} – ${title}`;
     try {
       if (p.kind === 'photo') await sendFile('sendPhoto', { chat_id: admin.id, photo: p.file_id }, caption);
       else await sendFile('sendDocument', { chat_id: admin.id, document: p.file_id }, caption);
@@ -60,7 +63,7 @@ export async function sendRequestCard(r) {
       console.error(`proof ${p.id} failed: ${e.description ?? e.message}`);
     }
   }
-  await send(admin.id, `الطلب ${num(r.id)}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
+  await send(admin.id, `${title}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
     decideButtons(r.id, s.username));
 }
 
@@ -87,7 +90,7 @@ async function warnings(r, proofs) {
   const notes = [];
   const duplicates = await db.duplicateProofs(r);
   if (duplicates.length) {
-    notes.push(`🚨 نفس الملف بالضبط أرسله طالب آخر في الطلب ${duplicates.map((d) => num(d)).join('، ')}`);
+    notes.push(`🚨 نفس الملف بالضبط أرسله طالب آخر في ${(await Promise.all(duplicates.map(name))).join('، ')}`);
   }
   if (r.kind !== 'new') {
     const others = (await db.examStudents(r.exam_id)).filter((s) => s.tg_id !== r.student_id).length;
@@ -112,7 +115,13 @@ async function warnings(r, proofs) {
 
 async function alreadyHandled(u, id) {
   const r = await db.getRequest(id);
-  await edit(u, `الطلب ${num(id)}: ${{ approved: 'مؤكد', rejected: 'مرفوض' }[r?.status] ?? 'غير موجود'} من قبل.`);
+  await edit(u, r ? `${await name(r)}: ${r.status === 'approved' ? 'مؤكد' : 'مرفوض'} من قبل.` : '🗑 هذا الطلب محذوف.');
+}
+
+async function askDecision(u, id, view) {
+  const r = await db.getRequest(id);
+  if (r?.status !== 'pending') return alreadyHandled(u, id);
+  await edit(u, ...view(await name(r)));
 }
 
 async function approve(u, id) {
@@ -128,7 +137,7 @@ async function approve(u, id) {
   const others = r.kind === 'new' ? 0 : await notifyOthers({
     kind: r.kind, examId: r.exam_id, oldExamId: r.kind === 'postpone' ? oldExamId : null, except: r.student_id,
   });
-  await edit(u, `✅ <b>تم تأكيد الطلب ${num(id)}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
+  await edit(u, `✅ <b>تم تأكيد ${await name(r)}</b> – ${s.username ? `@${esc(s.username)}` : esc(s.first_name)}\n${exam}\n\n` +
     (reached ? '📨 وصلت رسالة التأكيد للطالب.' : '⚠️ لم تصل الرسالة للطالب (ربما حظر البوت).') + others +
     (r.kind === 'new' ? `\n${confirmedNote(before)}` : ''));
 }
@@ -148,7 +157,7 @@ async function reject(u, id, reason) {
   const t = textsFor(s);
   const reached = await trySend(r.student_id, t.rejected(examText(exam, langOf(s)), reasonFor(s, reason)),
     await contactAdmin(s, [btn(t.b.newRequest, r.kind === 'new' ? 'new' : 'change')]));
-  await edit(u, `❌ رُفض الطلب ${num(id)}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
+  await edit(u, `❌ رُفض ${await name(r)}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
 }
 
 // ───────────── لوحة التحكم ─────────────
@@ -170,7 +179,8 @@ async function panel(u) {
       [btn('📥 طلبات التسجيل', 'a:pending'), btn('🔄 طلبات التغيير', 'a:changes')],
       [btn('⏭ الموعد المستحق', 'a:next'), btn('🗓 كل المواعيد', 'a:queue')],
       [btn('🔎 استفسارات الطلاب', 'a:inquiries'), btn('🏛 الفروع', 'a:branches')],
-      [btn('📊 ملف Excel', 'a:export'), btn('❔ الأوامر', 'a:help')],
+      [btn('📊 ملف Excel', 'a:export'), btn('🗑 حذف من القوائم', 'a:delete')],
+      [btn('❔ الأوامر', 'a:help')],
     ));
 }
 
@@ -288,6 +298,56 @@ async function queue(u) {
     (e) => `${mark(e)} ${esc(e.country)} – ${esc(e.city)}${e.students ? ` · 👥${e.students}` : ''}`));
 }
 
+// ───────────── الحذف من القوائم وExcel ─────────────
+
+const RENUMBERED = '🔢 أُعيد ترقيم القائمة: كل رقم بعده نقص واحداً.';
+const DELETE_USAGE = '🗑 <b>الحذف من القوائم ومن ملف Excel</b>\n\nاكتب الأمر وبجانبه الرقم من عمود «رقم»:\n\n' +
+  '<code>/delrequest 1</code> – من «طلبات التسجيل»\n<code>/delchange 1</code> – من «طلبات التغيير»\n' +
+  '<code>/delinquiry 1</code> – من «الاستفسارات»\n<code>/exam 12</code> – لحذف موعد من «المواعيد»\n\n' +
+  'سأعرض لك التفاصيل وأسألك قبل الحذف. بعد كل حذف تُرقَّم القائمة من جديد بدءاً من 1.';
+const person = (s) => (s.username ? `@${esc(s.username)}` : esc(s.first_name));
+const listNumber = (arg) => (/^[1-9]\d{0,8}$/.test(arg) ? Number(arg) : null);
+const confirmDelete = (action) => inline([btn('🗑 نعم، احذف', action, 'danger'), btn('↩️ لا', 'xn')]);
+
+async function askRemoveRequest(u, changes, arg) {
+  const n = listNumber(arg);
+  if (!n) return send(u.id, DELETE_USAGE);
+  const r = await db.requestByNumber(changes, n);
+  if (!r) return send(u.id, `لا يوجد طلب برقم ${n}. الأرقام في عمود «رقم» في /export`);
+  const exam = (r.exam_id && await db.getExam(r.exam_id)) || r;
+  const status = REQUEST[r.status];
+  const effects = {
+    pending: 'لم تقرر بشأن هذا الطلب بعد. لن يصل للطالب أي إشعار.',
+    rejected: 'لن يصل للطالب أي إشعار.',
+    approved: r.kind === 'new'
+      ? 'سيختفي الموعد من مواعيد الطالب ولن يصله إشعار. الموعد نفسه يبقى في «المواعيد»، ويصبح ⚪ غير مؤكد إذا لم يؤكده طالب آخر.'
+      : 'التغيير الذي حدث على الموعد يبقى كما هو.',
+  };
+  await send(u.id, `🗑 <b>حذف ${await name(r)} نهائياً؟</b>\n\n👤 ${person(await db.getStudent(r.student_id))}\n${examText(exam)}\n` +
+    `الحالة: ${status}\n\n${effects[r.status]}`, confirmDelete(`dr:${r.id}`));
+}
+async function removeRequest(u, id) {
+  const r = await db.getRequest(id);
+  if (!r) return send(u.id, '🗑 هذا الطلب محذوف من قبل.');
+  const title = await name(r);
+  await db.deleteRequest(r);
+  await send(u.id, `🗑 <b>حُذف ${title}</b> مع أدلته.\n${RENUMBERED}`);
+}
+
+async function askRemoveInquiry(u, arg) {
+  const n = listNumber(arg);
+  if (!n) return send(u.id, DELETE_USAGE);
+  const i = (await db.listInquiries()).find((x) => x.n === n);
+  if (!i) return send(u.id, `لا يوجد استفسار برقم ${n}. الأرقام في /inquiries`);
+  await send(u.id, `🗑 <b>حذف الاستفسار \u200E#${n} نهائياً؟</b>\n\n👤 ${person(i)}\n${examText(i)}`, confirmDelete(`di:${i.id}`));
+}
+async function removeInquiry(u, id) {
+  const i = (await db.listInquiries()).find((x) => x.id === id);
+  if (!i) return send(u.id, '🗑 هذا الاستفسار محذوف من قبل.');
+  await db.deleteInquiry(id);
+  await send(u.id, `🗑 <b>حُذف الاستفسار \u200E#${i.n}</b>\n${RENUMBERED}`);
+}
+
 // ───────────── استفسارات الطلاب ─────────────
 
 export const newInquiries = async () => db.inquiriesSince(await kv.get('inquiries_seen') ?? 0);
@@ -304,7 +364,7 @@ async function inquiries(u) {
   await kv.set('inquiries_seen', Math.floor(Date.now() / 1000));
   if (!all.length) return send(u.id, '🔎 لا توجد استفسارات بعد.');
   const SHOW = 25;
-  const line = (i) => `\u200F${i.last_at > seen ? '🔔 ' : ''}${i.username ? `@${esc(i.username)}` : esc(i.first_name)} · ` +
+  const line = (i) => `\u200F<b>${i.n}</b>. ${i.last_at > seen ? '🔔 ' : ''}${person(i)} · ` +
     `${esc(i.city)} ${fmt(i.exam_date)}\n     ${examState(i)}${i.request_status ? ` · طلبه: ${REQUEST[i.request_status]}` : ''}` +
     `${i.times > 1 ? ` · سأل ${i.times} مرات` : ''}`;
   const section = (title, list) => [
@@ -313,7 +373,7 @@ async function inquiries(u) {
     ...(list.length > SHOW ? [`… و${list.length - SHOW} أخرى في /export`] : []),
   ];
   await sendLong(u.id, [
-    `🔎 <b>استفسارات الطلاب (${all.length})</b>`,
+    `🔎 <b>استفسارات الطلاب (${all.length})</b>\nلحذف استفسار: <code>/delinquiry</code> ثم رقمه`,
     ...section('⭕ استفسر ولم يسجّل', all.filter((i) => !i.request_status)),
     ...section('✅ استفسر وسجّل', all.filter((i) => i.request_status)),
   ]);
@@ -338,7 +398,7 @@ async function exportXlsx(u) {
       name,
       header: ['رقم', 'النوع', 'الحالة', 'الاسم', 'اليوزر', 'البريد', 'Telegram ID', 'الدولة', 'الفرع', 'التاريخ المطلوب',
         'التاريخ الحالي', 'حالة الموعد', 'عدد الأدلة', 'وقت الإرسال', 'وقت القرار', 'سبب الرفض'],
-      rows: list.map((r) => [r.id, kind[r.kind], status[r.status], r.first_name,
+      rows: list.map((r, i) => [i + 1, kind[r.kind], status[r.status], r.first_name,
         r.username && `@${r.username}`, r.email, String(r.student_id), r.real_country, r.real_city, date(r.exam_date),
         date(r.current_exam_date), STATUS[r.exam_status], r.proofs, fmtTime(r.submitted_at), fmtTime(r.decided_at),
         r.reject_reason]),
@@ -348,14 +408,14 @@ async function exportXlsx(u) {
     requestSheet('طلبات التغيير', changed),
     {
       name: 'المواعيد',
-      header: ['رقم', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
+      header: ['رقم الموعد', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
       rows: (await db.exportExams()).map((e) => [e.id, e.country, e.city, date(e.exam_date), STATUS[e.status],
         e.confirmed_at ? 'مؤكد' : 'غير مؤكد', e.students, fmtTime(e.done_at)]),
     },
     {
       name: 'الاستفسارات',
-      header: ['الاسم', 'اليوزر', 'البريد', 'الدولة', 'الفرع', 'التاريخ', 'الموعد عندنا', 'هل سجّل؟', 'عدد المرات', 'آخر استفسار'],
-      rows: (await db.listInquiries()).map((i) => [i.first_name, i.username && `@${i.username}`, i.email, i.country, i.city,
+      header: ['رقم', 'الاسم', 'اليوزر', 'البريد', 'الدولة', 'الفرع', 'التاريخ', 'الموعد عندنا', 'هل سجّل؟', 'عدد المرات', 'آخر استفسار'],
+      rows: (await db.listInquiries()).sort((a, b) => a.n - b.n).map((i) => [i.n, i.first_name, i.username && `@${i.username}`, i.email, i.country, i.city,
         date(i.exam_date), examState(i), i.request_status ? `نعم: ${REQUEST[i.request_status]}` : 'لا', i.times, fmtTime(i.last_at)]),
     },
   ]);
@@ -484,10 +544,13 @@ const COMMANDS = {
     const others = await notifyOthers({ kind: 'postpone', examId, oldExamId: e.id });
     await send(u.id, `🔄 <b>تم التأجيل</b> من ${fmt(e.exam_date)} إلى:\n${examText({ ...e, exam_date: date })}${others}`);
   },
+  delrequest: (u, arg) => askRemoveRequest(u, false, arg),
+  delchange: (u, arg) => askRemoveRequest(u, true, arg),
+  delinquiry: askRemoveInquiry,
   exam: (u, arg) => (/^\d{1,9}$/.test(arg) ? showExam(u, Number(arg)) : send(u.id, 'اكتب رقم الموعد من /queue، مثال: <code>/exam 12</code>')),
   drop: (u, arg) => dropExam(u, Number(arg || NaN)),
 };
-const VIEWS = { next: COMMANDS.next, pending, changes, queue, inquiries, export: exportXlsx, branches, help: COMMANDS.help };
+const VIEWS = { next: COMMANDS.next, pending, changes, queue, inquiries, export: exportXlsx, branches, help: COMMANDS.help, delete: (u) => send(u.id, DELETE_USAGE) };
 
 /** يعيد false إذا لم يكن أمراً للأدمن، فيكمل كطالب عادي (للتجربة). */
 export async function adminMessage(u, text) {
@@ -513,9 +576,11 @@ export async function adminCallback(u, data) {
     xxy: async () => { await removeButtons(u); await deleteExam(u, id); },
     xn: () => removeButtons(u),
     ok: () => approve(u, id),
-    no: () => edit(u, `الطلب ${num(id)}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
-      inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])),
-    back: () => edit(u, `الطلب ${num(id)}: هل تؤكد؟`, decideButtons(id)),
+    no: () => askDecision(u, id, (title) => [`${title}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
+      inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])]),
+    back: () => askDecision(u, id, (title) => [`${title}: هل تؤكد؟`, decideButtons(id)]),
+    dr: async () => { await removeButtons(u); await removeRequest(u, id); },
+    di: async () => { await removeButtons(u); await removeInquiry(u, id); },
     rj: () => reject(u, id, ar.rejectReasons[Number(b)]),
   };
   if (!Object.hasOwn(actions, action)) return false;

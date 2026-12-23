@@ -116,16 +116,35 @@ export async function submitDraft(studentId, draftId) {
 export const addProof = (p) => db.run(sql`INSERT INTO proofs (request_id, kind, file_id, file_name, sha256)
   VALUES (${p.requestId}, ${p.kind}, ${p.fileId}, ${p.fileName}, ${p.sha256})`);
 export const proofsOf = (requestId) => db.all(sql`SELECT * FROM proofs WHERE request_id = ${requestId} ORDER BY id`);
-/** أرقام طلبات من طلاب آخرين تحتوي على نفس الملف بالضبط. */
-export const duplicateProofs = async (r) => (await db.all(sql`
-  SELECT DISTINCT q.id FROM proofs mine JOIN proofs other ON other.sha256 = mine.sha256
+/** طلبات من طلاب آخرين تحتوي على نفس الملف بالضبط. */
+export const duplicateProofs = (r) => db.all(sql`
+  SELECT DISTINCT q.* FROM proofs mine JOIN proofs other ON other.sha256 = mine.sha256
   JOIN requests q ON q.id = other.request_id
-  WHERE mine.request_id = ${r.id} AND q.student_id <> ${r.student_id} AND q.status <> 'draft' ORDER BY q.id`))
-  .map((x) => x.id);
+  WHERE mine.request_id = ${r.id} AND q.student_id <> ${r.student_id} AND q.status <> 'draft' ORDER BY q.id`);
 
 // ───────────── الطلبات ─────────────
 
 export const getRequest = (id) => db.get(sql`SELECT * FROM requests WHERE id = ${id}`);
+/**
+ * الأرقام التي يراها الأدمن متسلسلة دائماً من 1 بدون فراغات: ترتيب الطلب داخل قائمته (تسجيل / تغيير).
+ * رقم id الداخلي ثابت ولا يُعاد استخدامه، حتى لا يؤكد زر في رسالة قديمة طلباً آخر.
+ */
+export const requestNumber = (r) => count(sql`
+  SELECT count(*) AS n FROM requests WHERE status <> 'draft' AND (kind <> 'new') = ${r.kind !== 'new'}
+    AND (submitted_at, id) <= (${r.submitted_at}, ${r.id})`);
+export const requestByNumber = (changes, n) => db.get(sql`
+  SELECT * FROM requests WHERE status <> 'draft' AND (kind <> 'new') = ${changes}
+  ORDER BY submitted_at, id LIMIT 1 OFFSET ${n - 1}`);
+
+/** حذف نهائي للطلب وأدلته. موعد لم يبق له أي طالب مؤكد يعود "غير مؤكد". */
+export async function deleteRequest(r) {
+  if (r.kind === 'new' && r.status === 'approved') {
+    await db.run(sql`UPDATE exams SET confirmed_at = NULL WHERE id = ${r.exam_id} AND NOT EXISTS (
+      SELECT 1 FROM requests q WHERE q.exam_id = ${r.exam_id} AND q.kind = 'new' AND q.status = 'approved' AND q.id <> ${r.id})`);
+  }
+  await db.run(sql`DELETE FROM proofs WHERE request_id = ${r.id}`);
+  await db.run(sql`DELETE FROM requests WHERE id = ${r.id}`);
+}
 export const pendingRequests = (changes, limit) => db.all(sql`
   SELECT * FROM requests WHERE status = 'pending' AND (kind <> 'new') = ${changes} ORDER BY submitted_at, id LIMIT ${limit}`);
 export const rejectRequest = (id, reason) => first(sql`
@@ -271,9 +290,12 @@ export const previousDate = async (branchId, date) => (await db.get(sql`
   SELECT max(exam_date) AS d FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date}`)).d;
 export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inquiries WHERE last_at > ${unix}`);
 
-/** كل الاستفسارات، الأحدث أولاً. request_status فارغ = استفسر ولم يسجل هذا الموعد. */
+export const deleteInquiry = (id) => db.run(sql`DELETE FROM inquiries WHERE id = ${id}`);
+
+/** كل الاستفسارات، الأحدث أولاً. n: رقم متسلسل من 1 حسب وقت أول استفسار. request_status فارغ = استفسر ولم يسجل هذا الموعد. */
 export const listInquiries = (limit = 5000) => db.all(sql`
-  SELECT i.*, s.username, s.first_name, s.email, b.country, b.city, e.status AS exam_status, e.confirmed_at,
+  SELECT i.*, (SELECT count(*) FROM inquiries o WHERE o.id <= i.id) AS n,
+    s.username, s.first_name, s.email, b.country, b.city, e.status AS exam_status, e.confirmed_at,
     (SELECT r.status FROM requests r LEFT JOIN exams x ON x.id = r.exam_id
       WHERE r.student_id = i.student_id AND r.kind = 'new' AND r.status <> 'draft'
         AND (r.exam_date = i.exam_date OR x.exam_date = i.exam_date)
@@ -291,7 +313,7 @@ export const exportRequests = () => db.all(sql`
     (SELECT count(*) FROM proofs p WHERE p.request_id = r.id) AS proofs
   FROM requests r JOIN students s ON s.tg_id = r.student_id
   LEFT JOIN exams e ON e.id = r.exam_id LEFT JOIN branches b ON b.id = e.branch_id
-  WHERE r.status <> 'draft' ORDER BY r.id`);
+  WHERE r.status <> 'draft' ORDER BY r.submitted_at, r.id`);
 export const exportExams = () => db.all(sql`
   SELECT e.*, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r

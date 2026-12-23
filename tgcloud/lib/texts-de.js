@@ -58,6 +58,12 @@ export const de = {
   shortDescription: 'Prüfungstermine Goethe B2 Schreiben – JYRY GROUP',
   languageSet: '✅ Sprache des Bots: <b>Deutsch</b>\n\n\u200Fللعربية: \u200E/arabic',
 
+  // Antwort auf eine Erwähnung in der Diskussionsgruppe
+  groupReply: (name) =>
+    `👋 <b>Hallo ${esc(name)}!</b>\n\nMöchtest du wissen, wann die Erwartungen für deinen Termin im Modul <b>Schreiben</b> ` +
+    'kommen, oder möchtest du einen Prüfungstermin melden?\n\n' +
+    '🔒 Schreib mir dafür bitte im <b>privaten Chat</b>. Tippe einfach auf einen Button 👇',
+
   // ── Beitritt und Registrierung ──
   subscribe: (name) =>
     `Hallo ${esc(name)} 👋\n\nIch bin der Bot <b>JYRY ERWARTUNGEN</b>. Ich erfasse schnell Prüfungstermine für ` +
