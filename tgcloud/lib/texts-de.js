@@ -146,9 +146,10 @@ export const de = {
     'nämlich die aus dem Land deiner Prüfung. Das spart sehr viel Zeit.\n\n' +
     '🤝 Jede Erfahrung verbessert das System spürbar und hilft Tausenden nach dir. Du bist ein großer Teil davon. ' +
     'Dank euch bleibt das System das ganze Jahr für alle verfügbar, <b>völlig kostenlos</b>.',
-  followup: (exam) =>
-    `👋 Wir hoffen, deine Prüfung lief gut!\n\n${exam}\n\n📝 <b>Schick dem Admin jetzt deine Erfahrung</b>, ` +
-    `solange du dich noch gut erinnerst:\n\n${QUESTIONS}\n\nWarum? /warum`,
+  followup: (exam, admin) =>
+    `👋 <b>Wir hoffen, deine Prüfung lief gut!</b>\n\n${exam}\n\n📝 <b>Bitte vergiss nicht, dem Admin von deiner Erfahrung zu erzählen</b>, ` +
+    `solange du dich noch gut erinnerst:\n\n${QUESTIONS}\n\n✉️ Admin: @${esc(admin)}\nTippe unten auf den Button, dann öffnet sich der Chat direkt 👇\n\n` +
+    'Warum ist das wichtig? /warum',
 
   // ── Entscheidung des Admins ──
   approvedNew: (exam) =>

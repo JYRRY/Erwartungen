@@ -1,5 +1,5 @@
 // التذكير اليومي للأدمن الساعة 9 صباحاً بتوقيت ألمانيا (الجدولة في tgcloud.jsonc)
-import { kv, tasks } from 'sdk';
+import { kv } from 'sdk';
 import { REMIND_DAYS, REMIND_HOUR } from '../lib/config.js';
 import { addDays, hourNow, today } from '../lib/dates.js';
 import { newInquiries } from '../lib/admin.js';
@@ -15,12 +15,14 @@ export default async function () {
   const t = today();
   if (hourNow() < REMIND_HOUR) return;
   if (!await kv.add(`daily:${t}`, 1, { ttl: 172800 })) return;   // أُرسل اليوم
-  await tasks.enqueue('followup');
 
   const exams = await queue();
   const pending = await pendingCount(false);
   const changes = await pendingCount(true);
   const asked = await newInquiries();
+  // غير مؤكد وقريب، لكن بعده في نفس الفرع موعد مؤكد
+  const gaps = exams.filter((e) => !e.confirmed_at && e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS) &&
+    exams.some((x) => x.branch_id === e.branch_id && x.confirmed_at && x.exam_date > e.exam_date));
   const past = exams.filter((e) => e.exam_date < t);
   const soon = exams.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS));
   const parts = [
@@ -28,6 +30,7 @@ export default async function () {
     changes && `🔄 <b>طلبات تأجيل أو إلغاء بانتظارك: ${changes}</b> – /changes`,
     asked && `🔎 <b>استفسارات جديدة: ${asked}</b> – /inquiries`,
     soon.length && `🔥 <b>توقعات مستحقة خلال ${REMIND_DAYS} أيام:</b>\n\n${list(soon)}`,
+    gaps.length && `⚠️ <b>غير مؤكدة، لكن بعدها موعد مؤكد في نفس الفرع:</b>\n\n${list(gaps)}\n\nللتأكيد بنفسك: /exam ثم الرقم من /queue`,
     past.length && `📝 <b>انتهى امتحانها. خذ التجارب ثم أرسل /done:</b>\n\n${list(past)}`,
   ].filter(Boolean);
   if (parts.length) await notifyAdmin(`☀️ <b>تذكيرك اليومي</b>\n\n${parts.join('\n\n━━━━━━━━━━━━━━\n\n')}`);

@@ -1,6 +1,6 @@
 // أدوات مشتركة فوق Bot API
 import { api, kv, BotApiError } from 'sdk';
-import { CHANNEL, CHANNEL_LINK, DISCUSSION_LINK, WEBAPP_URL } from './config.js';
+import { ADMIN_USERNAME, CHANNEL, CHANNEL_LINK, DISCUSSION_LINK, WEBAPP_URL } from './config.js';
 import { fmtLong, relative } from './dates.js';
 import { format } from './format.js';
 import { textsFor, langOf } from './i18n.js';
@@ -93,9 +93,9 @@ export function examText(e, lang = 'ar') {
 /** الأدمن هو مالك قناة JYRY GROUP. يُسجَّل تلقائياً عند أول /admin، فلا نحتاج كتابة رقمه في الكود. */
 export const getAdmin = () => kv.get('admin');
 export const channelButton = () => inline([link('📢 JYRY GROUP', CHANNEL_LINK)]);
+export const adminUsername = async () => (await getAdmin())?.username ?? ADMIN_USERNAME;
 export async function contactAdmin(student, ...rows) {
-  const admin = await getAdmin();
-  return inline(...rows, admin?.username ? [link(textsFor(student).b.contactAdmin, `https://t.me/${admin.username}`)] : []);
+  return inline(...rows, [link(textsFor(student).b.contactAdmin, `https://t.me/${await adminUsername()}`)]);
 }
 export async function notifyAdmin(text, markup) {
   const admin = await getAdmin();

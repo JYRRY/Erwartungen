@@ -2,9 +2,10 @@
   "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json",
   // صندوق إدخال التاريخ (Mini App)
   "static": { "source": "webapp" },
-  // التذكير اليومي: التوقيت هنا UTC، والمهمة نفسها تتأكد أنها الساعة 9 صباحاً في ألمانيا
+  // التوقيت هنا UTC، وكل مهمة تتأكد بنفسها من الساعة في ألمانيا (9 صباحاً / 2 ظهراً)
   // وتعمل مرة واحدة فقط في اليوم. المحاولات الإضافية احتياط إذا فات أحد المواعيد.
   "schedules": {
-    "daily-reminder": { "task": "daily", "cron": "0 7-12 * * *" }
+    "daily-reminder": { "task": "daily", "cron": "0 7-12 * * *" },
+    "exam-over": { "task": "examday", "cron": "0 12-16 * * *" }
   }
 }

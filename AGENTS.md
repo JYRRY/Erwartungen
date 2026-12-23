@@ -33,7 +33,8 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   after a deletion. Buttons must carry the internal `id`, never the shown number.
 - Inquiries (`/frage`): never tell the asking student that another student confirmed the date. Only the
   admin sees that (`/inquiries`). The bot must not claim to publish predictions; the channel does.
-- `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved.
+- `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved or the
+  admin confirms it (`/confirm`, `admin_confirmed = 1`). `gapsAround` finds unconfirmed dates before a confirmed one.
 - Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.
 

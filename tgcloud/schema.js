@@ -33,6 +33,7 @@ export const exams = table('exams', {
   examDate:  text('exam_date').notNull(),           // YYYY-MM-DD
   status:    text('status').notNull().default('active'), // active / done / postponed / cancelled
   confirmedAt: integer('confirmed_at'),            // فارغ = أضافه الأدمن ولم يثبته أي طالب بدليل بعد
+  adminConfirmed: integer('admin_confirmed'),      // 1 = أكده الأدمن بنفسه، فلا يتغير بحذف طلب طالب
   doneAt:    integer('done_at'),
   createdAt: createdAt(),
 }, (t) => ({

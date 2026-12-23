@@ -5,10 +5,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
-import { BotApiError, cache, calls, db, drainTasks, kv, reset, sql, world } from './fake-sdk.js';
+import { BotApiError, cache, calls, db, drainTasks, kv, queued, reset, sql, world } from './fake-sdk.js';
 import onMessage from '../tgcloud/handlers/message.js';
 import onCallback from '../tgcloud/handlers/callback_query.js';
 import daily from '../tgcloud/tasks/daily.js';
+import examday from '../tgcloud/tasks/examday.js';
 import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
 import { addDays, berlin, fmt, parseDate, today } from '../tgcloud/lib/dates.js';
 import { clean, format } from '../tgcloud/lib/format.js';
@@ -318,7 +319,7 @@ test('قائمة الفروع: دولة ثم مدينة مع صفحات', async 
   assert.match(last(5), /ما تاريخ/);
 });
 
-test('التذكير اليومي مرة واحدة + طلب التجربة بعد الامتحان', async (t) => {
+test('التذكير اليومي مرة واحدة، وتنبيه الساعة 2 ظهراً يوم الامتحان للأدمن والطالب', async (t) => {
   await register(5, { date: inDays(3) });
   await press(OWNER, 'ok:1');
   await register(6, { date: inDays(3) });                     // يبقى معلقاً
@@ -341,16 +342,26 @@ test('التذكير اليومي مرة واحدة + طلب التجربة بع
   assert.equal(sentTo(5).length, 0);
 
   calls.length = 0;
-  mock.timers.setTime(at(5, 9));
-  await daily({}, {});
+  mock.timers.setTime(at(3, 12));                            // 13:00 في ألمانيا شتاءً: مبكر
+  await examday({}, {});
+  assert.equal(queued.length, 0);
+  mock.timers.setTime(at(3, 13));                            // 14:00
+  await examday({}, {});
+  await examday({}, {});
   await drainTasks();
-  assert.match(last(5), /أرسل تجربتك/);
-  assert.match(last(OWNER), /انتهى امتحانها/);
+  assert.equal(sentTo(OWNER).length, 1);
+  assert.match(last(OWNER), /موعد اليوم انتهى[\s\S]*أربيل[\s\S]*اليوم[\s\S]*@user5/);
+  assert.equal(sentTo(5).length, 1);
+  assert.match(last(5), /لا تنسَ أن تخبر الأدمن عن تجربتك[\s\S]*@user1/);
+  assert.equal(buttons(5).at(-1).url, 'https://t.me/user1');
+  assert.equal(sentTo(6).length, 0);                         // لم يؤكد الأدمن طلبه
   calls.length = 0;
-  mock.timers.setTime(at(6, 9));
+  mock.timers.setTime(at(4, 13));
+  await examday({}, {});
   await daily({}, {});
   await drainTasks();
   assert.equal(sentTo(5).length, 0);                         // مرة واحدة فقط
+  assert.match(last(OWNER), /انتهى امتحانها/);
 });
 
 test('إشعار دفعات كبيرة بدون تكرار أو نسيان', async () => {
@@ -620,6 +631,7 @@ test('استفسار: كل الحالات، دون كشف أن طالباً آخ
   await say(5, '/status');
   assert.match(last(5), /مؤكد\n⏳ التوقعات بعد حوالي 20 يوماً/);
   await say(OWNER, '/done 2');
+  await press(OWNER, 'df:2');
   assert.match(await ask(6, erbil, inDays(20)), /انتهى العمل/);
   assert.match(await ask(6, erbil, inDays(30)), /هو التالي/);
 
@@ -825,6 +837,56 @@ test('الحذف بالرقم وإعادة الترقيم من 1 بلا فراغ
   await say(6, '/delrequest 1');
   assert.match(last(6), /لم أفهم/);
   await say(OWNER, '/export');
+});
+
+test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تلقائي، وتحذير عند الإغلاق', async () => {
+  await say(OWNER, `/add\n${[10, 20, 30, 40].map((d) => `${inDays(d)} | العراق | أربيل`).join('\n')}\n${inDays(15)} | مصر | الدقي`);
+  await register(5, { date: inDays(10) });
+  calls.length = 0;
+  await press(OWNER, 'ok:1');
+  assert.ok(!sentTo(OWNER).some((t) => t.includes('يوجد موعد غير مؤكد')));      // لا يوجد مؤكد بعده
+
+  await register(6, { date: inDays(30) });
+  calls.length = 0;
+  await press(OWNER, 'ok:2');
+  const alert = sentTo(OWNER).find((t) => t.includes('يوجد موعد غير مؤكد وبعده موعد مؤكد'));
+  const order = [`🟢 ${inDays(10)} – مؤكد`, `⚪ <b>${inDays(20)} – غير مؤكد</b>`, `🟢 ${inDays(30)} – مؤكد`].map((x) => alert.indexOf(x));
+  assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), alert);
+  assert.ok(!alert.includes(inDays(40)) && !alert.includes('الدقي'));
+  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data), ['cf:2', 'xi:2']);
+  await register(7, { date: inDays(30) });
+  calls.length = 0;
+  await press(OWNER, 'ok:3');                                                // مؤكد من قبل: لا نكرر التنبيه
+  assert.ok(!sentTo(OWNER).some((t) => t.includes('يوجد موعد غير مؤكد')));
+
+  calls.length = 0;
+  await say(OWNER, '/done 1');                                               // المؤكد يُغلق، والتالي غير مؤكد
+  assert.equal((await exam(1)).status, 'done');
+  assert.match(last(OWNER), /يوجد موعد غير مؤكد وبعده موعد مؤكد/);
+  await press(OWNER, 'done:2');
+  assert.equal((await exam(2)).status, 'active');
+  assert.ok(last(OWNER).includes('هذا الموعد غير مؤكد بعد') && last(OWNER).includes(inDays(30)));
+  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data), ['cd:2', 'df:2', 'xn']);
+  await press(OWNER, 'cd:2');
+  assert.deepEqual([(await exam(2)).status, (await exam(2)).admin_confirmed], ['done', 1]);
+
+  await say(OWNER, '/confirm 4');
+  assert.ok(sentTo(OWNER).some((t) => t.includes('أكّدت هذا الموعد')));
+  await say(OWNER, '/exam 4');
+  assert.match(last(OWNER), /أكّده الأدمن/);
+  await say(OWNER, '/confirm 4');
+  assert.match(last(OWNER), /مؤكد من قبل/);
+  await say(OWNER, '/done 5');                                               // فرع بلا أي موعد مؤكد: إغلاق عادي
+  assert.equal((await exam(5)).status, 'done');
+});
+
+test('حذف طلب طالب لا يلغي تأكيد الأدمن', async () => {
+  await say(OWNER, `/add\n${inDays(30)} | العراق | أربيل`);
+  await say(OWNER, '/confirm 1');
+  await register(5);
+  await press(OWNER, 'ok:1');
+  await press(OWNER, 'dr:1');
+  assert.ok((await exam(1)).confirmed_at);
 });
 
 test('/pending يعيد البطاقات بالترتيب دون خلط الأدلة', async () => {

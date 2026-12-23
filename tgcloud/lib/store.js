@@ -139,7 +139,7 @@ export const requestByNumber = (changes, n) => db.get(sql`
 /** حذف نهائي للطلب وأدلته. موعد لم يبق له أي طالب مؤكد يعود "غير مؤكد". */
 export async function deleteRequest(r) {
   if (r.kind === 'new' && r.status === 'approved') {
-    await db.run(sql`UPDATE exams SET confirmed_at = NULL WHERE id = ${r.exam_id} AND NOT EXISTS (
+    await db.run(sql`UPDATE exams SET confirmed_at = NULL WHERE id = ${r.exam_id} AND admin_confirmed IS NULL AND NOT EXISTS (
       SELECT 1 FROM requests q WHERE q.exam_id = ${r.exam_id} AND q.kind = 'new' AND q.status = 'approved' AND q.id <> ${r.id})`);
   }
   await db.run(sql`DELETE FROM proofs WHERE request_id = ${r.id}`);
@@ -185,7 +185,7 @@ export async function findExam(country, city, date) {
   return e ? getExam(e.id) : null;
 }
 export const getExam = (id) => db.get(sql`
-  SELECT e.id, e.exam_date, e.status, e.confirmed_at, b.country, b.city, b.country_de, b.city_de
+  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, b.country, b.city, b.country_de, b.city_de
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
@@ -196,7 +196,7 @@ export const changeableExams = (studentId, since) => db.all(sql`
     AND e.status = 'active' AND e.exam_date >= ${since} ORDER BY e.exam_date, e.id`);
 
 export const queue = (limit = 2000) => db.all(sql`
-  SELECT e.id, e.exam_date, e.status, e.confirmed_at, b.country, b.city,
+  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r
       WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
   FROM exams e JOIN branches b ON b.id = e.branch_id
@@ -246,6 +246,36 @@ export async function moveExam(examId, date, requestId = 0) {
   await db.run(sql`UPDATE exams SET status = 'postponed' WHERE id = ${examId}`);
   return target;
 }
+/** تأكيد من الأدمن بدون دليل طالب (مثلاً رآه على موقع Goethe). false = كان مؤكداً من قبل. */
+export const confirmExam = async (id) => (await db.run(sql`
+  UPDATE exams SET confirmed_at = unixepoch(), admin_confirmed = 1
+  WHERE id = ${id} AND status = 'active' AND confirmed_at IS NULL`)).rowsAffected > 0;
+export const examsOn = (date) => db.all(sql`SELECT id FROM exams WHERE status = 'active' AND exam_date = ${date} ORDER BY id`);
+export const nextInBranch = async (branchId, date) => {
+  const e = await db.get(sql`SELECT id FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date > ${date}
+    ORDER BY exam_date LIMIT 1`);
+  return e ? getExam(e.id) : null;
+};
+
+/**
+ * المواعيد غير المؤكدة الملاصقة لموعد مؤكد في نفس الفرع:
+ * before: بين آخر موعد مؤكد قبله وبينه. after: بينه وبين أول موعد مؤكد بعده (فقط إذا وُجد).
+ */
+export async function gapsAround({ branch_id, exam_date }) {
+  const one = async (q) => (await db.get(q)).d;
+  const previous = await one(sql`SELECT max(exam_date) AS d FROM exams WHERE branch_id = ${branch_id}
+    AND confirmed_at IS NOT NULL AND status IN ('active', 'done') AND exam_date < ${exam_date}`);
+  const next = await one(sql`SELECT min(exam_date) AS d FROM exams WHERE branch_id = ${branch_id}
+    AND confirmed_at IS NOT NULL AND status = 'active' AND exam_date > ${exam_date}`);
+  const between = (from, to) => db.all(sql`SELECT id, exam_date FROM exams WHERE branch_id = ${branch_id} AND status = 'active'
+    AND confirmed_at IS NULL AND exam_date > ${from} AND exam_date < ${to} ORDER BY exam_date`);
+  return {
+    previous, next,
+    before: await between(previous ?? '', exam_date),
+    after: next ? await between(exam_date, next) : [],
+  };
+}
+
 /** حذف موعد سُجل بالخطأ. طلبات طلابه تعود إلى /pending، وطلبات تغييره تُغلق. */
 export async function deleteExam(id) {
   await db.run(sql`UPDATE requests SET status = 'pending', decided_at = NULL, moved_from = NULL, exam_id = NULL,
@@ -272,7 +302,7 @@ export const dueFollowups = (today, since, limit) => db.all(sql`
   FROM requests r JOIN exams e ON e.id = r.exam_id JOIN branches b ON b.id = e.branch_id
     JOIN students s ON s.tg_id = r.student_id
   WHERE r.kind = 'new' AND r.status = 'approved' AND r.followup_at IS NULL
-    AND e.status IN ('active', 'done') AND e.exam_date < ${today} AND e.exam_date >= ${since}
+    AND e.status IN ('active', 'done') AND e.exam_date <= ${today} AND e.exam_date >= ${since}
   ORDER BY r.id LIMIT ${limit}`);
 export const claimFollowup = async (id) => (await db.run(sql`
   UPDATE requests SET followup_at = unixepoch() WHERE id = ${id} AND followup_at IS NULL`)).rowsAffected > 0;
