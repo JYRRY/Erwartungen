@@ -68,6 +68,19 @@ export async function sendBatch(items, message) {
   return { retry, wait };
 }
 
+/** يقسم القوائم الطويلة لأن حد رسالة تيليجرام 4096 حرفاً. */
+export async function sendLong(chatId, lines, markup) {
+  let buf = '';
+  for (const l of lines) {
+    if (buf && buf.length + l.length > 3800) {
+      await send(chatId, buf);
+      buf = '';
+    }
+    buf += (buf ? '\n' : '') + l;
+  }
+  await send(chatId, buf, markup);
+}
+
 /** يعدل الرسالة التي فيها الزر، وإذا لم يمكن تعديلها يرسل رسالة جديدة. */
 export async function edit(u, text, reply_markup) {
   try {
@@ -94,8 +107,9 @@ export function examText(e, lang = 'ar') {
 export const getAdmin = () => kv.get('admin');
 export const channelButton = () => inline([link('📢 JYRY GROUP', CHANNEL_LINK)]);
 export const adminUsername = async () => (await getAdmin())?.username ?? ADMIN_USERNAME;
-export async function contactAdmin(student, ...rows) {
-  return inline(...rows, [link(textsFor(student).b.contactAdmin, `https://t.me/${await adminUsername()}`)]);
+/** label: contactAdmin (عام) أو sendExperience (بعد الامتحان) */
+export async function contactAdmin(student, rows = [], label = 'contactAdmin') {
+  return inline(...rows, [link(textsFor(student).b[label], `https://t.me/${await adminUsername()}`)]);
 }
 export async function notifyAdmin(text, markup) {
   const admin = await getAdmin();

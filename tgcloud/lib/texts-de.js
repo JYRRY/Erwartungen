@@ -31,6 +31,7 @@ export const de = {
     postpone: '📅 Auf neues Datum verschoben',
     cancelExam: '🚫 Termin abgesagt',
     contactAdmin: '✉️ Admin kontaktieren',
+    sendExperience: '✉️ Erfahrung an den Admin senden',
     newRequest: '🔁 Neue Anfrage',
     ask: '🔎 Wann kommen meine Erwartungen?',
     askAgain: '🔎 Anderen Termin abfragen',
@@ -148,7 +149,7 @@ export const de = {
     'Dank euch bleibt das System das ganze Jahr für alle verfügbar, <b>völlig kostenlos</b>.',
   followup: (exam, admin) =>
     `👋 <b>Wir hoffen, deine Prüfung lief gut!</b>\n\n${exam}\n\n📝 <b>Bitte vergiss nicht, dem Admin von deiner Erfahrung zu erzählen</b>, ` +
-    `solange du dich noch gut erinnerst:\n\n${QUESTIONS}\n\n✉️ Admin: @${esc(admin)}\nTippe unten auf den Button, dann öffnet sich der Chat direkt 👇\n\n` +
+    `solange du dich noch gut erinnerst:\n\n${QUESTIONS}\n\n✉️ Schick sie dem Admin privat: @${esc(admin)}\nTippe unten auf den Button, dann öffnet sich der Chat direkt 👇\n\n` +
     'Warum ist das wichtig? /warum',
 
   // ── Entscheidung des Admins ──
@@ -217,6 +218,12 @@ export const de = {
   inquiryNotYours: '📝 Du hast diesen Termin nicht unter deinem Namen gemeldet. Wenn es dein Termin ist, melde ihn mit Nachweis, ' +
     'damit wir nach der Prüfung von deiner Erfahrung lernen.',
   inquiryYours: '✅ Deine Anfrage für diesen Termin ist eingetragen. Den Stand siehst du unter /status',
+  inquiryReminder: (exam, started) =>
+    `👋 <b>${started ? 'Du hast deinen Termin noch nicht fertig gemeldet' : 'Ist das dein Prüfungstermin?'}</b>\n\n${exam}\n\n` +
+    `${started ? 'Es fehlt nur noch der Nachweis. Tippe danach auf «✅ An den Admin senden».' : 'Du hast danach gefragt, ihn aber noch nicht gemeldet. Das dauert eine Minute, du brauchst nur den Nachweis vom Institut.'}\n\n` +
+    '📌 <b>Warum solltest du deinen Termin melden?</b>\n• Der Termin wird bestätigt und kommt in die Reihenfolge.\n' +
+    '• Du bekommst eine Nachricht bei der Bestätigung und wenn das Institut den Termin verschiebt oder absagt.\n\n' +
+    'Ist es nicht dein Termin? Dann ignoriere diese Nachricht. Wir senden sie nicht noch einmal.',
   inquiryDone: `🏁 Dieser Termin ist abgeschlossen. Die Erwartungen findest du im Kanal ${CHANNEL_HTML}`,
   inquiryWait: (city) =>
     `⏳ <b>Bitte hab etwas Geduld.</b> Am Standort <b>${esc(city)}</b> gibt es Termine vor diesem Datum. Deren Erwartungen ` +

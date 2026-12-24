@@ -1,20 +1,21 @@
 // التذكير اليومي للأدمن الساعة 9 صباحاً بتوقيت ألمانيا (الجدولة في tgcloud.jsonc)
-import { kv } from 'sdk';
+import { kv, tasks } from 'sdk';
 import { REMIND_DAYS, REMIND_HOUR, URGENT_DAYS } from '../lib/config.js';
 import { addDays, hourNow, today } from '../lib/dates.js';
-import { newInquiries } from '../lib/admin.js';
+import { mark, newInquiries } from '../lib/admin.js';
 import { pendingCount, queue } from '../lib/store.js';
 import { examText, notifyAdmin } from '../lib/tg.js';
 
 const MAX = 12;
 const list = (items) =>
-  items.slice(0, MAX).map((e) => `${examText(e)} ${e.confirmed_at ? '🟢' : '⚪'}` + (e.students ? ` · 👥${e.students}` : '')).join('\n\n') +
+  items.slice(0, MAX).map((e) => `${examText(e)} ${mark(e)}` + (e.students ? ` · 👥${e.students}` : '')).join('\n\n') +
   (items.length > MAX ? `\n\n… و${items.length - MAX} أخرى في /queue` : '');
 
 export default async function () {
   const t = today();
   if (hourNow() < REMIND_HOUR) return;
   if (!await kv.add(`daily:${t}`, 1, { ttl: 172800 })) return;   // أُرسل اليوم
+  await tasks.enqueue('nudge');
 
   const exams = await queue();
   const pending = await pendingCount(false);

@@ -11,7 +11,7 @@ export default async function () {
   const admin = await adminUsername();
   const claimed = await Promise.all(due.map((r) => claimFollowup(r.id)));
   const { retry, wait } = await sendBatch(due.filter((_, i) => claimed[i]), async (r) =>
-    [r.student_id, textsFor(r).followup(examText(r, langOf(r)), admin), await contactAdmin(r)]);
+    [r.student_id, textsFor(r).followup(examText(r, langOf(r)), admin), await contactAdmin(r, [], 'sendExperience')]);
   await Promise.all(retry.map((r) => releaseFollowup(r.id)));
   if (retry.length || due.length === BATCH) await tasks.enqueue('followup', {}, { delay: Math.max(1, wait) });
 }

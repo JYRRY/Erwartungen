@@ -185,7 +185,9 @@ export async function findExam(country, city, date) {
   return e ? getExam(e.id) : null;
 }
 export const getExam = (id) => db.get(sql`
-  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at, b.country, b.city, b.country_de, b.city_de
+  SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at,
+    b.country, b.city, b.country_de, b.city_de, (SELECT count(DISTINCT r.student_id) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
@@ -250,6 +252,11 @@ export async function moveExam(examId, date, requestId = 0) {
 export const confirmExam = async (id) => (await db.run(sql`
   UPDATE exams SET confirmed_at = unixepoch(), admin_confirmed = 1
   WHERE id = ${id} AND status = 'active' AND confirmed_at IS NULL`)).rowsAffected > 0;
+/** تراجع عن تأكيد الأدمن. موعد له طالب مؤكد يبقى مؤكداً. */
+export const unconfirmExam = async (id) => (await db.run(sql`
+  UPDATE exams SET admin_confirmed = NULL, confirmed_at = CASE WHEN EXISTS (SELECT 1 FROM requests r
+      WHERE r.exam_id = exams.id AND r.kind = 'new' AND r.status = 'approved') THEN confirmed_at END
+  WHERE id = ${id} AND admin_confirmed = 1`)).rowsAffected > 0;
 /** أجاب الأدمن أن الموعد انتهى، والتجربة لم تُسجل بعد. */
 export const setAwaiting = (id, on) => db.run(on
   ? sql`UPDATE exams SET awaiting_at = COALESCE(awaiting_at, unixepoch()) WHERE id = ${id} AND status = 'active'`
@@ -325,6 +332,51 @@ export const hasInquired = async (studentId, branchId, date) => !!await db.get(s
 export const previousDate = async (branchId, date) => (await db.get(sql`
   SELECT max(exam_date) AS d FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date}`)).d;
 export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inquiries WHERE last_at > ${unix}`);
+
+/** من استفسر قبل يوم أو أكثر ولم يرسل أي طلب تسجيل بعد: أحدث استفسار لكل طالب. */
+export const unregisteredInquiries = (today, limit) => db.all(sql`
+  SELECT i.*, s.lang, b.country, b.city, b.country_de, b.city_de,
+    (SELECT 1 FROM requests d WHERE d.id = s.draft_id AND d.status = 'draft' AND d.exam_date = i.exam_date
+      AND d.country = b.country AND d.city = b.city) AS has_draft
+  FROM inquiries i JOIN students s ON s.tg_id = i.student_id JOIN branches b ON b.id = i.branch_id
+  WHERE i.reminded_at IS NULL AND i.exam_date > ${today} AND i.last_at < unixepoch() - 57600
+    AND i.id = (SELECT max(o.id) FROM inquiries o WHERE o.student_id = i.student_id AND o.exam_date > ${today})
+    AND NOT EXISTS (SELECT 1 FROM inquiries o WHERE o.student_id = i.student_id AND o.reminded_at IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.student_id = i.student_id AND r.kind = 'new' AND r.status <> 'draft')
+  ORDER BY i.id LIMIT ${limit}`);
+export const claimInquiryReminder = async (id) => (await db.run(sql`
+  UPDATE inquiries SET reminded_at = unixepoch() WHERE id = ${id} AND reminded_at IS NULL`)).rowsAffected > 0;
+export const releaseInquiryReminder = (id) => db.run(sql`UPDATE inquiries SET reminded_at = NULL WHERE id = ${id}`);
+
+// ───────────── تجارب الطلاب ─────────────
+
+export const addExperienceDraft = (branchId, date, text) => db.run(sql`
+  INSERT INTO experiences (branch_id, exam_date, text) VALUES (${branchId}, ${date}, ${text})`);
+export const experienceDraft = (branchId, date) => db.all(sql`
+  SELECT id, text FROM experiences WHERE branch_id = ${branchId} AND exam_date = ${date} AND saved_at IS NULL ORDER BY id`);
+export const clearExperienceDrafts = () => db.run(sql`DELETE FROM experiences WHERE saved_at IS NULL`);
+/** عدة رسائل كتبها الأدمن تصبح تجربة واحدة. يعيد false إذا لم توجد مسودة. */
+export async function saveExperience(branchId, date) {
+  const parts = await experienceDraft(branchId, date);
+  if (!parts.length) return false;
+  await db.run(sql`UPDATE experiences SET text = ${parts.map((p) => p.text).join('\n')}, saved_at = unixepoch()
+    WHERE id = ${parts[0].id} AND saved_at IS NULL`);
+  await clearExperienceDrafts();
+  return true;
+}
+export const experiencesOf = (branchId, date) => db.all(sql`
+  SELECT * FROM experiences WHERE branch_id = ${branchId} AND exam_date = ${date} AND saved_at IS NOT NULL ORDER BY id`);
+export const getExperience = (id) => db.get(sql`SELECT * FROM experiences WHERE id = ${id} AND saved_at IS NOT NULL`);
+export const deleteExperience = async (id) => (await db.run(sql`DELETE FROM experiences WHERE id = ${id}`)).rowsAffected > 0;
+/** كل موعد له تجارب محفوظة، الأحدث أولاً. */
+export const experienceIndex = () => db.all(sql`
+  SELECT x.branch_id, x.exam_date, b.country, b.city, count(*) AS n FROM experiences x JOIN branches b ON b.id = x.branch_id
+  WHERE x.saved_at IS NOT NULL GROUP BY x.branch_id, x.exam_date ORDER BY x.exam_date DESC`);
+export const branchDates = (branchId) => db.all(sql`
+  SELECT exam_date, status FROM exams WHERE branch_id = ${branchId} AND status IN ('active', 'done') ORDER BY exam_date`);
+export const exportExperiences = () => db.all(sql`
+  SELECT x.*, b.country, b.city FROM experiences x JOIN branches b ON b.id = x.branch_id
+  WHERE x.saved_at IS NOT NULL ORDER BY x.exam_date, x.id`);
 
 export const deleteInquiry = (id) => db.run(sql`DELETE FROM inquiries WHERE id = ${id}`);
 

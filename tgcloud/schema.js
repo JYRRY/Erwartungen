@@ -84,8 +84,21 @@ export const inquiries = table('inquiries', {
   examDate:  text('exam_date').notNull(),
   times:     integer('times').notNull().default(1),
   lastAt:    integer('last_at').notNull(),
+  remindedAt: integer('reminded_at'),              // ذكّرناه أن يسجل موعده (مرة واحدة)
   createdAt: createdAt(),
 }, (t) => ({
   uq:   unique('uq_inquiries').on(t.studentId, t.branchId, t.examDate),
   last: index('idx_inquiries_last').on(t.lastAt),
+}));
+
+// تجارب الطلاب التي يكتبها الأدمن. مرتبطة بالفرع والتاريخ مباشرة، فتبقى حتى لو حُذف الموعد
+export const experiences = table('experiences', {
+  id:        integer('id').primaryKey({ autoIncrement: true }),
+  branchId:  integer('branch_id').notNull(),
+  examDate:  text('exam_date').notNull(),
+  text:      text('text').notNull(),
+  savedAt:   integer('saved_at'),                  // فارغ = مسودة لم يُضغط لها حفظ بعد
+  createdAt: createdAt(),
+}, (t) => ({
+  byExam: index('idx_experiences_exam').on(t.branchId, t.examDate),
 }));

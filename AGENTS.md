@@ -37,6 +37,8 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   admin confirms it (`/confirm`, `admin_confirmed = 1`). `gapsAround` finds unconfirmed dates before a confirmed one.
 - Finishing an exam asks two questions; "no experience yet" sets `exams.awaiting_at`, and the 2 pm task then asks only
   the second question every day until it is answered.
+- Students send their exam experience to the admin's private chat; the bot must not collect it. `lib/experiences.js` is
+  the admin's own notebook, keyed by branch + date so it survives deleting an exam.
 - Every admin command must be explained in `ADMIN_HELP` (`lib/texts.js`); a test enforces it.
 - goethe.de refuses automated requests (403). Do not scrape it or work around the refusal.
 - Run `npm test` before every push.
