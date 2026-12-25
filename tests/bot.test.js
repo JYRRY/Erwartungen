@@ -148,7 +148,7 @@ test('رحلة الطالب كاملة حتى التأكيد', async () => {
   for (const part of ['@user5', 'ahmad.b2@gmail.com', 'العراق', 'أربيل', inDays(30), '➕']) assert.ok(card.includes(part), part);
   assert.ok(!card.includes('⚠️ اسم الملف'));
   assert.ok(calls.some((c) => c.method === 'sendDocument' && c.chat_id === OWNER && c.document === 'FA'));
-  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data ?? b.url), ['ok:1', 'no:1', 'https://t.me/user5']);
+  assert.deepEqual(buttons(OWNER).map((b) => b.callback_data ?? b.url), ['ok:1', 'no:1', 'au:1', 'https://t.me/user5']);
 
   await press(OWNER, 'ok:1');
   assert.match(last(5), /تم تأكيد موعدك/);
@@ -954,6 +954,50 @@ test('أكده الأدمن والطالب: اللونان، ومن أكد أو�
   await press(OWNER, 'uc:2');
   await say(OWNER, '/queue');
   assert.match(last(OWNER), /🟢 مصر/);
+});
+
+test('طالب سبق بموعد غير مسجل: إضافته غير مؤكد فقط، ثم تأكيده لاحقاً', async () => {
+  const count = async () => (await db.all(sql`SELECT 1 FROM exams`)).length;
+  const on = (n) => db.get(sql`SELECT * FROM exams WHERE exam_date = ${addDays(today(), n)}`);
+  const has = (data) => buttons(OWNER).some((b) => b.callback_data === data);
+  await say(OWNER, `/add\n${inDays(20)} | العراق | أربيل`);
+  await register(5, { date: inDays(20) });
+  assert.ok(has('ok:1') && !has('au:1'));                                     // مسجل من قبل: لا حاجة للزر
+  await register(6, { date: inDays(30) });
+  assert.ok(has('ok:2') && has('au:2'));
+  await press(OWNER, 'no:2');
+  await press(OWNER, 'back:2');
+  assert.ok(has('au:2'));
+
+  calls.length = 0;
+  await press(OWNER, 'au:2');
+  assert.match(last(OWNER), /أُضيف إلى كل المواعيد[\s\S]*ما زال بانتظار قرارك/);
+  assert.ok(has('ok:2') && has('no:2') && !has('au:2'));
+  assert.equal(sentTo(6).length, 0);
+  assert.equal(await count(), 2);
+  assert.equal((await on(30)).confirmed_at, null);
+  assert.equal((await db.get(sql`SELECT status FROM requests WHERE id = 2`)).status, 'pending');
+  await press(OWNER, 'au:2');                                                 // ضغطة ثانية لا تكرر
+  assert.match(last(OWNER), /مسجل عندنا، ولم أكرره/);
+  assert.equal(await count(), 2);
+  await press(OWNER, 'ok:2');
+  assert.equal(await count(), 2);
+  assert.ok((await on(30)).confirmed_at);
+  await press(OWNER, 'au:2');
+  assert.match(last(OWNER), /مؤكد من قبل/);
+
+  await register(7, { date: inDays(40) });                                    // دليل مرفوض، لكن الموعد معقول
+  await press(OWNER, 'rj:3:0');
+  assert.ok(has('au:3'));
+  await press(OWNER, 'au:3');
+  assert.match(last(OWNER), /أُضيف إلى كل المواعيد[\s\S]*مرفوض/);
+  assert.equal((await on(40)).confirmed_at, null);
+  await register(8, { date: inDays(40) });                                    // جاء الدليل الصحيح
+  await press(OWNER, 'ok:4');
+  assert.ok((await on(40)).confirmed_at);
+  assert.equal(await count(), 3);
+  await press(5, 'au:1');
+  assert.equal(await count(), 3);
 });
 
 test('ترتيب اللونين ثابت، ومن أكد أولاً مكتوب بالكلمات', () => {

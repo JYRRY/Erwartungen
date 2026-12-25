@@ -22,10 +22,18 @@ const LINE = '━━━━━━━━━━━━━━';
 const TITLES = { new: '📥 طلب تسجيل موعد', postpone: '🔄 طلب تأجيل موعد', cancel: '🚫 طلب إلغاء موعد' };
 const EXPECTED_NAME = /buchungsbest(ä|ae|a)tigung|pr(ü|ue|u)fungseinladung/i;
 
-const decideButtons = (id, username) => inline(
-  [btn('✅ تأكيد', `ok:${id}`, 'success'), btn('❌ رفض', `no:${id}`, 'danger')],
-  username ? [link('✉️ مراسلة الطالب', `https://t.me/${username}`)] : [],
-);
+/** الموعد غير مسجل عندنا بأي حالة، فيمكن إضافته كموعد غير مؤكد دون قبول الدليل. */
+const canAddOnly = async (r) => r.kind === 'new' && ['pending', 'rejected'].includes(r.status) && r.exam_date >= today() &&
+  !await db.findExam(r.country, r.city, r.exam_date);
+const addOnlyRow = async (r) => (await canAddOnly(r) ? [btn('➕ أضفه ⚪ غير مؤكد فقط', `au:${r.id}`, 'primary')] : []);
+const decideButtons = async (r) => {
+  const { username } = await db.getStudent(r.student_id);
+  return inline(
+    [btn('✅ تأكيد', `ok:${r.id}`, 'success'), btn('❌ رفض', `no:${r.id}`, 'danger')],
+    await addOnlyRow(r),
+    username ? [link('✉️ مراسلة الطالب', `https://t.me/${username}`)] : [],
+  );
+};
 
 // ───────────── بطاقة الطلب ─────────────
 
@@ -67,12 +75,12 @@ export async function sendRequestCard(r) {
     }
   }
   await send(admin.id, `${title}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
-    decideButtons(r.id, s.username));
+    await decideButtons(r));
 }
 
 /** هل كان هذا الموعد مسجلاً لدينا قبل طلب الطالب؟ */
 async function registeredNote(e) {
-  if (!e) return '🔎 <b>هذا الموعد غير مسجل عندنا.</b> تأكد منه على موقع Goethe.';
+  if (!e) return '🔎 <b>هذا الموعد غير مسجل عندنا.</b> تأكد منه على موقع Goethe، أو أضفه ⚪ غير مؤكد فقط.';
   if (e.status === 'cancelled') return '⚠️ <b>هذا الموعد مسجل عندنا كموعد ألغاه المعهد.</b>';
   if (e.status === 'postponed') return '⚠️ <b>هذا الموعد مسجل عندنا كموعد أجّله المعهد.</b>';
   const done = e.status === 'done' ? ' (وأُغلق عبر /done)' : '';
@@ -124,7 +132,23 @@ async function alreadyHandled(u, id) {
 async function askDecision(u, id, view) {
   const r = await db.getRequest(id);
   if (r?.status !== 'pending') return alreadyHandled(u, id);
-  await edit(u, ...view(await name(r)));
+  await edit(u, ...await view(await name(r), r));
+}
+
+/** يضيف تاريخ الطلب إلى كل المواعيد ⚪ غير مؤكد. الطلب نفسه لا يتغير، ولا يصل للطالب أي إشعار. */
+async function addOnly(u, id) {
+  const r = await db.getRequest(id);
+  if (!r || r.status === 'approved') return alreadyHandled(u, id);
+  const added = await canAddOnly(r);
+  if (added) await db.addExams([[r.exam_date, r.country, r.city]]);
+  const e = await db.findExam(r.country, r.city, r.exam_date);
+  const waiting = r.status === 'pending';
+  const title = !e ? '⏳ <b>مضى تاريخ هذا الموعد، فلم أضفه.</b>'
+    : added ? '➕ <b>أُضيف إلى كل المواعيد</b> ⚪ غير مؤكد:' : `${mark(e)} <b>هذا الموعد مسجل عندنا، ولم أكرره:</b>`;
+  await edit(u, `${title}\n${examText(e ?? r)}\n\n` + (waiting
+    ? `⏳ ${await name(r)} ما زال بانتظار قرارك. أكّده الآن أو لاحقاً من /pending ليصبح الموعد 🟢 مؤكداً. لم يصل للطالب أي إشعار.`
+    : `❌ ${await name(r)} مرفوض. يتأكد الموعد عندما يرسل طالب دليلاً مقبولاً، أو تؤكده أنت.`),
+  waiting ? await decideButtons(r) : inline(e ? [btn('🗂 التفاصيل', `xi:${e.id}`)] : []));
 }
 
 async function approve(u, id) {
@@ -162,7 +186,7 @@ async function reject(u, id, reason) {
   const t = textsFor(s);
   const reached = await trySend(r.student_id, t.rejected(examText(exam, langOf(s)), reasonFor(s, reason)),
     await contactAdmin(s, [[btn(t.b.newRequest, r.kind === 'new' ? 'new' : 'change')]]));
-  await edit(u, `❌ رُفض ${await name(r)}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`);
+  await edit(u, `❌ رُفض ${await name(r)}\nالسبب: ${esc(reason)}\n${reached ? '📨 وصل السبب للطالب.' : '⚠️ لم تصل الرسالة للطالب.'}`, inline(await addOnlyRow(r)));
 }
 
 // ───────────── لوحة التحكم ─────────────
@@ -790,7 +814,8 @@ export async function adminCallback(u, data) {
     ok: () => approve(u, id),
     no: () => askDecision(u, id, (title) => [`${title}: ما سبب الرفض؟ (سيصل السبب للطالب)`,
       inline(...ar.rejectReasons.map((r, i) => [btn(r, `rj:${id}:${i}`)]), [btn('↩️ رجوع', `back:${id}`)])]),
-    back: () => askDecision(u, id, (title) => [`${title}: هل تؤكد؟`, decideButtons(id)]),
+    back: () => askDecision(u, id, async (title, r) => [`${title}: هل تؤكد؟`, await decideButtons(r)]),
+    au: () => addOnly(u, id),
     dr: async () => { await removeButtons(u); await removeRequest(u, id); },
     di: async () => { await removeButtons(u); await removeInquiry(u, id); },
     rj: () => reject(u, id, ar.rejectReasons[Number(b)]),
