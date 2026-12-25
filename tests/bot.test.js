@@ -8,6 +8,8 @@ import { beforeEach, mock, test } from 'node:test';
 import { BotApiError, cache, calls, db, drainTasks, kv, queued, reset, sql, world } from './fake-sdk.js';
 import onMessage from '../tgcloud/handlers/message.js';
 import onCallback from '../tgcloud/handlers/callback_query.js';
+import propose from '../tgcloud/tasks/propose.js';
+import { mark } from '../tgcloud/lib/marks.js';
 import daily from '../tgcloud/tasks/daily.js';
 import examday from '../tgcloud/tasks/examday.js';
 import { sha256, utf8 } from '../tgcloud/lib/bytes.js';
@@ -940,7 +942,7 @@ test('أكده الأدمن والطالب: اللونان، ومن أكد أو�
   await say(OWNER, '/exam 1');
   assert.match(last(OWNER), /🔵 <b>أولاً:<\/b> أكدته أنت[\s\S]*🟢 <b>ثم:<\/b> أكده طالب/);
   await say(OWNER, '/queue');
-  assert.match(last(OWNER), /🔵🟢 العراق/);
+  assert.match(last(OWNER), /🔵🟢 \(أنت أولاً\) العراق/);
 
   await register(6, { place: 'مصر - الدقي', date: inDays(31) });                // العكس: الطالب أولاً
   await press(OWNER, 'ok:2');
@@ -948,10 +950,99 @@ test('أكده الأدمن والطالب: اللونان، ومن أكد أو�
   await say(OWNER, '/confirm 2');
   assert.match(last(OWNER), /أكده طالب أولاً، والآن أكدته أنت/);
   await say(OWNER, '/queue');
-  assert.match(last(OWNER), /🟢🔵 مصر/);
+  assert.match(last(OWNER), /🔵🟢 \(الطالب أولاً\) مصر/);
   await press(OWNER, 'uc:2');
   await say(OWNER, '/queue');
   assert.match(last(OWNER), /🟢 مصر/);
+});
+
+test('ترتيب اللونين ثابت، ومن أكد أولاً مكتوب بالكلمات', () => {
+  const both = (student, admin) => mark({ confirmed_at: 1, student_confirmed_at: student, admin_confirmed: admin });
+  assert.equal(both(5, 9), '🔵🟢 (الطالب أولاً)');
+  assert.equal(both(9, 5), '🔵🟢 (أنت أولاً)');
+  assert.equal(mark({ confirmed_at: 1, student_confirmed_at: 5 }), '🟢');
+  assert.equal(mark({ confirmed_at: 1, admin_confirmed: 5 }), '🔵');
+  assert.equal(mark({}), '⚪');
+});
+
+test('/gaps: كل المواعيد غير المؤكدة التي بعدها مؤكد، حتى تتأكد', async () => {
+  await say(OWNER, '/gaps');
+  assert.match(last(OWNER), /لا يوجد موعد غير مؤكد/);
+  await say(OWNER, `/add\n${[5, 10, 20, 30, 40].map((d) => `${inDays(d)} | العراق | أربيل`).join('\n')}\n` +
+    `${inDays(8)} | مصر | الدقي\n${inDays(9)} | مصر | الدقي\n${inDays(7)} | الأردن | عمّان`);
+  await db.run(sql`UPDATE exams SET confirmed_at = 1, admin_confirmed = 1 WHERE id IN (2, 4, 7)`);
+  await press(OWNER, 'a:gaps');
+  assert.match(last(OWNER), /بعدها موعد مؤكد \(3\)/);
+  assert.ok(!last(OWNER).includes(inDays(40)) && !last(OWNER).includes('عمّان'));
+  assert.deepEqual(buttons(OWNER).filter((b) => b.callback_data.startsWith('cf')).map((b) => b.callback_data), ['cf:1', 'cf:3', 'cf:6']);
+  const order = [5, 10, 20, 30].map((d) => last(OWNER).indexOf(inDays(d)));
+  assert.ok(order.every((x, i) => x > 0 && (!i || x > order[i - 1])), last(OWNER));
+  await press(OWNER, 'cf:1');
+  await say(OWNER, '/gaps');
+  assert.match(last(OWNER), /بعدها موعد مؤكد \(2\)/);
+  await say(OWNER, '/admin');
+  assert.match(last(OWNER), /وبعدها موعد مؤكد: <b>2<\/b>/);
+
+  await say(OWNER, `/add\n${Array.from({ length: 20 }, (_, i) => `${inDays(50 + i)} | العراق | البصرة`).join('\n')}`);
+  await db.run(sql`UPDATE exams SET confirmed_at = 1, admin_confirmed = 1 WHERE exam_date = ${addDays(today(), 69)}`);
+  calls.length = 0;
+  await say(OWNER, '/gaps');                                                   // كل موعد يظهر مرة واحدة بزر واحد
+  const all = calls.flatMap((c) => c.reply_markup.inline_keyboard.flat()).filter((b) => b.callback_data.startsWith('cf'));
+  assert.equal(new Set(all.map((b) => b.callback_data)).size, 21);
+  assert.equal(all.length, 21);
+  assert.equal(sentTo(OWNER).join('').split(`${inDays(55)} – غير مؤكد`).length, 2);
+});
+
+test('مواعيد من الصور: موافقة على كل موعد لوحده، بدون تكرار', async () => {
+  const iso = (n) => addDays(today(), n);
+  const tunis = (n) => [iso(n), 'تونس', 'تونس العاصمة'];
+  await say(OWNER, `/addbranch\nتونس | تونس العاصمة | Tunesien | Tunis`);
+  await say(OWNER, `/add\n${inDays(10)} | تونس | تونس العاصمة\n${inDays(11)} | تونس | تونس العاصمة`);
+  await say(OWNER, '/confirm 1');
+  const count = async () => (await db.all(sql`SELECT 1 FROM exams`)).length;
+
+  calls.length = 0;
+  for (const bad of [[iso(20), 'تونس', 'صفاقس'], ['2027-02-30', 'تونس', 'تونس العاصمة'], tunis(-1)]) {
+    await assert.rejects(propose({ dates: [tunis(20), bad] }));                // خطأ واحد يوقف الكل
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await db.all(sql`SELECT 1 FROM proposals`)).length, 0);
+
+  const report = await propose({ dates: [tunis(10), tunis(11), tunis(20), tunis(30), tunis(40), tunis(20)] });
+  assert.deepEqual([report.asked.length, report.known.length], [3, 2]);
+  assert.match(sentTo(OWNER)[0], /وجدت <b>3<\/b>[\s\S]*مسجلة من قبل[\s\S]*\(2\)/);
+  assert.match(last(OWNER), /المتبقي: 3[\s\S]*هل توافق على إضافته إلى كل المواعيد/);
+  assert.equal(await count(), 2);                                             // لا شيء قبل الموافقة
+
+  await press(OWNER, 'py:1');
+  assert.equal(await count(), 3);
+  assert.equal((await exam(3)).confirmed_at, null);
+  assert.match(last(OWNER), /المتبقي: 2/);
+  calls.length = 0;
+  await press(OWNER, 'py:1');                                                 // ضغطة ثانية: لا تكرار ولا بطاقة جديدة
+  assert.equal(await count(), 3);
+  assert.equal(sentTo(OWNER).length, 1);
+
+  await press(OWNER, 'pn:2');
+  assert.equal(await count(), 3);
+  await register(5, { place: 'تونس - تونس العاصمة', date: inDays(40) });       // طالب سبقنا إلى الموعد الثالث
+  const pendingRequest = await db.get(sql`SELECT max(id) AS id FROM requests`);
+  await press(OWNER, `ok:${pendingRequest.id}`);
+  assert.equal(await count(), 4);
+  await press(OWNER, 'py:3');
+  assert.equal(await count(), 4);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('مسجل عندنا، ولم أكرره')));
+  assert.match(last(OWNER), /انتهت المواعيد المقترحة/);
+
+  const again = await propose({ dates: [tunis(20), tunis(30)] });              // المرفوض لا يُسأل عنه ثانية
+  assert.deepEqual([again.asked.length, again.known.length, again.declined.length], [0, 1, 1]);
+  assert.match(last(OWNER), /لا يوجد موعد جديد/);
+  await press(OWNER, 'py:2');                                                 // غيّرت رأيي
+  assert.equal(await count(), 5);
+  await say(OWNER, '/proposals');
+  assert.match(last(OWNER), /لا توجد مواعيد من الصور/);
+  await press(5, 'py:2');
+  assert.equal(await count(), 5);
 });
 
 test('حذف طلب طالب لا يلغي تأكيد الأدمن', async () => {
@@ -1042,6 +1133,8 @@ test('من استفسر ولم يسجل يصله اقتراح واحد فقط', 
   assert.equal(buttons(6)[0].callback_data, `reg:1:${addDays(today(), 20)}`);
   assert.match(last(7), /nach dem du gefragt hast[\s\S]*Erbil/);
   assert.match(last(8), /ولم تكمله/);
+  assert.match(last(OWNER), /أرسلت تذكير التسجيل إلى 3 من الطلاب[\s\S]*@user6[\s\S]*أربيل[\s\S]*@user8/);
+  assert.doesNotMatch(last(OWNER), /@user5/);
   assert.equal(buttons(8)[0].callback_data, 'resume');
   calls.length = 0;
   await nudge({});

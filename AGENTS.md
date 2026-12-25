@@ -34,7 +34,7 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
 - Inquiries (`/frage`): never tell the asking student that another student confirmed the date. Only the
   admin sees that (`/inquiries`). The bot must not claim to publish predictions; the channel does.
 - `exams.confirmed_at` is null for dates the admin added (`/add`) and set once a student's proof is approved or the
-  admin confirms it (`/confirm`, `admin_confirmed` = unix time). Both can confirm; `mark` shows who was first. `gapsAround` finds unconfirmed dates before a confirmed one.
+  admin confirms it (`/confirm`, `admin_confirmed` = unix time). Both can confirm; `mark` (`lib/marks.js`) says who was first in words; never encode it in emoji order, which can flip. `gapsAround` finds unconfirmed dates before a confirmed one.
 - Finishing an exam asks two questions; "no experience yet" sets `exams.awaiting_at`, and the 2 pm task then asks only
   the second question every day until it is answered.
 - Students send their exam experience to the admin's private chat; the bot must not collect it. `lib/experiences.js` is
@@ -44,6 +44,9 @@ and true. For the full SDK reference (db, Bot API, fetch, tasks), see
   screenshots instead. Reading rules from the owner: only **B2**; only the exam date (left side); ignore "Buchbar ab",
   "Online-Anmeldefrist" and "Buchungsfrist abgelaufen"; for a range ("26.01. – 28.01.2027") take the **first** day
   (writing), a single date covers all modules. Skip past dates. If anything is unclear, ask; never guess a date.
+  He will not pay for an AI API: read the images in the chat session, then run
+  `npx tgcloud run tasks/propose '{ dates: [["2027-02-16", "السعودية", "الرياض"]] }'`. The bot skips dates already registered
+  and asks him about each other date separately; nothing is added before he agrees. Do not insert such dates directly.
 - Waiting on `fetch` counts towards the 3 s limit, so a slow API must be used asynchronously (submit, then poll in a task).
 - Run `npm test` before every push.
 - Work directly on `main`; the owner does not want feature branches.

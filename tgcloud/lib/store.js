@@ -340,7 +340,7 @@ export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inqu
 
 /** من استفسر قبل لحظة معينة (بداية اليوم) ولم يرسل أي طلب تسجيل بعد: أحدث استفسار لكل طالب. */
 export const unregisteredInquiries = (today, before, limit) => db.all(sql`
-  SELECT i.*, s.lang, b.country, b.city, b.country_de, b.city_de,
+  SELECT i.*, s.lang, s.username, s.first_name, b.country, b.city, b.country_de, b.city_de,
     (SELECT 1 FROM requests d WHERE d.id = s.draft_id AND d.status = 'draft' AND d.exam_date = i.exam_date
       AND d.country = b.country AND d.city = b.city) AS has_draft
   FROM inquiries i JOIN students s ON s.tg_id = i.student_id JOIN branches b ON b.id = i.branch_id
@@ -382,6 +382,22 @@ export const branchDates = (branchId) => db.all(sql`
 export const exportExperiences = () => db.all(sql`
   SELECT x.*, b.country, b.city FROM experiences x JOIN branches b ON b.id = x.branch_id
   WHERE x.saved_at IS NOT NULL ORDER BY x.exam_date, x.id`);
+
+// ───────────── مواعيد مقترحة من الصور ─────────────
+
+export const findProposal = (branchId, date) => db.get(sql`
+  SELECT id, status FROM proposals WHERE branch_id = ${branchId} AND exam_date = ${date}`);
+export const addProposals = (list) => db.run(sql`INSERT INTO proposals (branch_id, exam_date)
+  SELECT value ->> 'branchId', value ->> 'date' FROM json_each(${JSON.stringify(list)}) WHERE true
+  ON CONFLICT (branch_id, exam_date) DO NOTHING`);
+export const getProposal = (id) => db.get(sql`
+  SELECT p.*, b.country, b.city FROM proposals p JOIN branches b ON b.id = p.branch_id WHERE p.id = ${id}`);
+/** بانتظار الموافقة، مرتبة حسب الفرع ثم التاريخ. total: عددها الكلي. */
+export const pendingProposals = (today, limit = 1) => db.all(sql`
+  SELECT p.*, b.country, b.city, count(*) OVER () AS total FROM proposals p JOIN branches b ON b.id = p.branch_id
+  WHERE p.status = 'pending' AND p.exam_date >= ${today} ORDER BY b.country, b.city, p.exam_date LIMIT ${limit}`);
+export const decideProposal = (id, status) => db.run(sql`
+  UPDATE proposals SET status = ${status}, decided_at = unixepoch() WHERE id = ${id}`);
 
 export const deleteInquiry = (id) => db.run(sql`DELETE FROM inquiries WHERE id = ${id}`);
 

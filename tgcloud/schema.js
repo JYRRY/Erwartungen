@@ -102,3 +102,15 @@ export const experiences = table('experiences', {
 }, (t) => ({
   byExam: index('idx_experiences_exam').on(t.branchId, t.examDate),
 }));
+
+// مواعيد قُرئت من صور مواقع Goethe وتنتظر موافقة الأدمن على كل واحد
+export const proposals = table('proposals', {
+  id:        integer('id').primaryKey({ autoIncrement: true }),
+  branchId:  integer('branch_id').notNull(),
+  examDate:  text('exam_date').notNull(),
+  status:    text('status').notNull().default('pending'), // pending / added / declined
+  createdAt: createdAt(),
+  decidedAt: integer('decided_at'),
+}, (t) => ({
+  uq: unique('uq_proposals').on(t.branchId, t.examDate),
+}));

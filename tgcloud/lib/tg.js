@@ -51,21 +51,25 @@ export async function trySend(chatId, text, markup) {
   }
 }
 
-/** يرسل دفعة بالتوازي. retry: من طلب تيليجرام التمهل معهم، wait: كم ثانية. */
+/** يرسل دفعة بالتوازي. sent: من وصلتهم، failed: من لم تصلهم، retry: من طلب تيليجرام التمهل معهم، wait: كم ثانية. */
 export async function sendBatch(items, message) {
-  const retry = [];
+  const [sent, failed, retry] = [[], [], []];
   let wait = 0;
   await Promise.all(items.map(async (item) => {
     try {
       await send(...await message(item));
+      sent.push(item);
     } catch (e) {
       if (e.parameters?.retry_after) {
         retry.push(item);
         wait = Math.max(wait, e.parameters.retry_after);
-      } else console.warn(`batch message failed: ${e.description ?? e.message}`);
+      } else {
+        failed.push(item);
+        console.warn(`batch message failed: ${e.description ?? e.message}`);
+      }
     }
   }));
-  return { retry, wait };
+  return { sent, failed, retry, wait };
 }
 
 /** يقسم القوائم الطويلة لأن حد رسالة تيليجرام 4096 حرفاً. */

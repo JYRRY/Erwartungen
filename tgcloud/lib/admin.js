@@ -4,6 +4,8 @@ import * as db from './store.js';
 import { CHANNEL, EXAM_OVER_HOUR, REMIND_DAYS } from './config.js';
 import { addDays, fmt, fmtLong, fmtTime, parseDate, relative, today } from './dates.js';
 import { LANGS, langOf, reasonFor, textsFor } from './i18n.js';
+import { confirmers, confirmText, LEGEND, mark, unconfirmedBeforeConfirmed } from './marks.js';
+import { proposalActions, showProposals } from './proposals.js';
 import { ADMIN_HELP, ar, esc } from './texts.js';
 import {
   btn, channelButton, contactAdmin, discussionId, edit, examText, getAdmin, inline, link, parseBranch,
@@ -66,23 +68,6 @@ export async function sendRequestCard(r) {
   }
   await send(admin.id, `${title}: هل تؤكد؟${failed ? `\n⚠️ تعذر إرسال ${failed} من الأدلة.` : ''}`,
     decideButtons(r.id, s.username));
-}
-
-/** من أكد الموعد، مرتبين: الأول هو من أكد أولاً. */
-const confirmers = (e) => [
-  e.student_confirmed_at && { icon: '🟢', at: e.student_confirmed_at, who: 'أكده طالب بدليل' },
-  e.admin_confirmed && { icon: '🔵', at: e.admin_confirmed, who: 'أكدته أنت' },
-].filter(Boolean).sort((a, b) => a.at - b.at);
-/** 🟢 طالب، 🔵 أنت، 🔵🟢 الاثنان (الأول من اليمين أكد أولاً)، ⚪ غير مؤكد */
-export const mark = (e) => (e.confirmed_at ? confirmers(e).map((c) => c.icon).join('') || '🟢' : '⚪');
-const LEGEND = '🟢 أكده طالب  🔵 أكدته أنت  ⚪ غير مؤكد\n🔵🟢 الاثنان، ومن على اليمين أكد أولاً';
-function confirmText(e) {
-  if (!e.confirmed_at) return '⚪ غير مؤكد: لم يرسل أي طالب دليلاً بعد';
-  const [one, two] = confirmers(e);
-  if (!one) return '🟢 مؤكد';
-  return two
-    ? `${one.icon} <b>أولاً:</b> ${one.who} (${fmtTime(one.at)})\n${two.icon} <b>ثم:</b> ${two.who} (${fmtTime(two.at)})`
-    : `${one.icon} ${one.who} (${fmtTime(one.at)})`;
 }
 
 /** هل كان هذا الموعد مسجلاً لدينا قبل طلب الطالب؟ */
@@ -187,17 +172,23 @@ async function panel(u) {
   const t = today();
   const past = queue.filter((e) => e.exam_date < t).length;
   const confirmed = queue.filter((e) => e.confirmed_at).length;
+  const unsure = unconfirmedBeforeConfirmed(queue, t).length;
+  const proposed = (await db.pendingProposals(t))[0]?.total ?? 0;
   const soon = queue.filter((e) => e.exam_date >= t && e.exam_date <= addDays(t, REMIND_DAYS)).length;
   await send(u.id,
     `🛠 <b>لوحة التحكم – JYRY ERWARTUNGEN</b>\n${LINE}\n` +
     `📥 طلبات تسجيل بانتظارك: <b>${await db.pendingCount(false)}</b>\n🔄 طلبات تأجيل/إلغاء بانتظارك: <b>${await db.pendingCount(true)}</b>\n🗓 مواعيد قادمة: <b>${queue.length - past}</b>\n` +
     `🟢 مؤكدة: <b>${confirmed}</b>  ⚪ غير مؤكدة: <b>${queue.length - confirmed}</b>\n` +
+    `ℹ️ غير مؤكدة وبعدها موعد مؤكد: <b>${unsure}</b>\n` +
+    (proposed ? `🖼 مواعيد من الصور بانتظار موافقتك: <b>${proposed}</b>\n` : '') +
     `🔎 استفسارات جديدة: <b>${await newInquiries()}</b>\n` +
     `🔥 خلال ${REMIND_DAYS} أيام: <b>${soon}</b>\n📝 انتهى امتحانها ولم تُغلق: <b>${past}</b>\n${LINE}\n` +
     (queue.length ? `⏭ <b>المستحق الآن في كل فرع:</b>\n${duePerBranch(queue).map(dueLine).join('\n')}` : 'لا توجد مواعيد مسجلة. أضف مواعيدك عبر /add'),
     inline(
       [btn('📥 طلبات التسجيل', 'a:pending'), btn('🔄 طلبات التغيير', 'a:changes')],
       [btn('⏭ المستحق في كل فرع', 'a:next'), btn('🗓 كل المواعيد', 'a:queue')],
+      [btn('ℹ️ غير مؤكدة وبعدها مؤكد', 'a:gaps')],
+      proposed ? [btn('🖼 مواعيد من الصور', 'a:proposals', 'success')] : [],
       [btn('🔎 استفسارات الطلاب', 'a:inquiries'), btn('🏛 الفروع', 'a:branches')],
       [btn('📝 تسجيل تجربة', 'a:write', 'primary'), btn('📖 عرض التجارب', 'a:read', 'primary')],
       [btn('📊 ملف Excel', 'a:export'), btn('🗑 حذف من القوائم', 'a:delete')],
@@ -328,13 +319,49 @@ async function gapAlert(chatId, exam, onlyAfter = false) {
   ));
 }
 
+/** /gaps: كل الملاحظات السابقة في مكان واحد. الموعد يختفي منها عندما يتأكد أو يُغلق أو يمر تاريخه. */
+async function showGaps(u) {
+  const all = await db.queue();
+  const open = unconfirmedBeforeConfirmed(all, today());
+  if (!open.length) return send(u.id, '✅ لا يوجد موعد غير مؤكد بعده موعد مؤكد.');
+  const byBranch = [...new Set(open.map((e) => e.branch_id))].map((id) => open.filter((e) => e.branch_id === id));
+  const section = (dates, from) => {
+    const { branch_id, country, city } = dates[0];
+    const next = all.find((x) => x.branch_id === branch_id && x.confirmed_at && x.exam_date > dates.at(-1).exam_date);
+    // بالترتيب الزمني: المؤكد وغير المؤكد حتى أول موعد مؤكد بعدها
+    const timeline = all.filter((x) => x.branch_id === branch_id && x.exam_date >= from && x.exam_date <= next.exam_date &&
+      (x.confirmed_at || dates.includes(x)));
+    return `🏛 <b>${esc(country)} – ${esc(city)}</b>\n` + timeline.map((x) => (x.confirmed_at
+      ? `${mark(x)} ${fmt(x.exam_date)} – مؤكد` : `⚪ <b>${fmt(x.exam_date)} – غير مؤكد بعد</b> (${relative(x.exam_date)})`)).join('\n');
+  };
+  // لكل موعد صف أزرار، فنقسم الفروع على أكثر من رسالة إذا كثرت
+  const MAX_ROWS = 12;
+  const messages = [];
+  for (const dates of byBranch) {
+    for (let i = 0; i < dates.length; i += MAX_ROWS) {
+      const part = dates.slice(i, i + MAX_ROWS);
+      const text = section(part, i ? part[0].exam_date : today());
+      const m = messages.at(-1);
+      if (m && m.dates.length + part.length <= MAX_ROWS) {
+        m.dates.push(...part);
+        m.text.push(text);
+      } else messages.push({ dates: [...part], text: [text] });
+    }
+  }
+  for (const [i, m] of messages.entries()) {
+    await send(u.id, (i ? '' : `ℹ️ <b>للعلم: مواعيد لم تتأكد بعد، وبعدها موعد مؤكد (${open.length})</b>\n${LINE}\n`) + m.text.join('\n\n') +
+      (i === messages.length - 1 ? `\n${LINE}\nلا يلزمك أي إجراء. الموعد يختفي من هنا عندما يؤكده طالب أو تؤكده أنت.` : ''),
+    inline(...m.dates.map((e) => [btn(`✅ أؤكد ${e.city} ${fmt(e.exam_date).slice(0, 5)}`, `cf:${e.id}`, 'success'), btn('🗂 التفاصيل', `xi:${e.id}`)])));
+  }
+}
+
 async function confirmExam(u, id) {
   const e = await db.getExam(id);
   if (!e) return send(u.id, `لا يوجد موعد برقم ${id}. الأرقام في /queue`);
   if (!await db.confirmExam(id)) {
     return send(u.id, e.admin_confirmed ? `🔵 أكدت هذا الموعد من قبل:\n${examText(e)}\n${confirmText(e)}` : `هذا الموعد ليس في القائمة النشطة (${STATUS[e.status]}).`);
   }
-  await send(u.id, (e.students ? '🟢🔵 <b>أكده طالب أولاً، والآن أكدته أنت أيضاً:</b>' : '🔵 <b>أكدت هذا الموعد بنفسك:</b>') + `\n${examText(e)}`,
+  await send(u.id, (e.students ? '🔵🟢 <b>أكده طالب أولاً، والآن أكدته أنت أيضاً:</b>' : '🔵 <b>أكدت هذا الموعد بنفسك:</b>') + `\n${examText(e)}`,
     inline([btn('↩️ تراجع عن التأكيد', `uc:${id}`)]));
   if (!e.confirmed_at) await gapAlert(u.id, e);
 }
@@ -618,6 +645,8 @@ const ADMIN_COMMANDS = [
   ['pending', '📥 طلبات تسجيل المواعيد'],
   ['changes', '🔄 طلبات التأجيل والإلغاء'],
   ['queue', '🗓 كل المواعيد'],
+  ['gaps', 'ℹ️ غير مؤكدة وبعدها موعد مؤكد'],
+  ['proposals', '🖼 مواعيد من الصور بانتظار موافقتك'],
   ['inquiries', '🔎 استفسارات الطلاب'],
   ['erfahrung', '📝 تسجيل تجربة طالب'],
   ['erfahrungen', '📖 عرض التجارب المحفوظة'],
@@ -679,6 +708,8 @@ export const COMMANDS = {
   pending,
   changes,
   queue,
+  gaps: showGaps,
+  proposals: showProposals,
   inquiries,
   branches,
   erfahrung: startWriting,
@@ -717,7 +748,7 @@ export const COMMANDS = {
   exam: (u, arg) => (/^\d{1,9}$/.test(arg) ? showExam(u, Number(arg)) : send(u.id, 'اكتب رقم الموعد من /queue، مثال: <code>/exam 12</code>')),
   drop: (u, arg) => dropExam(u, Number(arg || NaN)),
 };
-const VIEWS = { next: COMMANDS.next, pending, changes, queue, inquiries, export: exportXlsx, branches, write: startWriting, read: startReading, help: COMMANDS.help, delete: (u) => send(u.id, DELETE_USAGE) };
+const VIEWS = { next: COMMANDS.next, pending, changes, queue, gaps: showGaps, proposals: showProposals, inquiries, export: exportXlsx, branches, write: startWriting, read: startReading, help: COMMANDS.help, delete: (u) => send(u.id, DELETE_USAGE) };
 
 /** يعيد false إذا لم يكن أمراً للأدمن، فيكمل كطالب عادي (للتجربة). */
 export async function adminMessage(u, text) {
@@ -744,6 +775,7 @@ export async function adminCallback(u, data) {
     uc: async () => { await removeButtons(u); await unconfirmExam(u, id); },
     xk: () => removeButtons(u),
     ...experienceActions(u, args),
+    ...proposalActions(u, id),
     xi: () => showExam(u, id),
     undo: async () => {
       await removeButtons(u);
