@@ -34,6 +34,11 @@ export function berlin(ms = Date.now()) {
   return new Date(ms + (summer ? 2 : 1) * 3_600_000).toISOString();   // يُقرأ كتوقيت محلي
 }
 export const today = () => berlin().slice(0, 10);
+/** بداية اليوم في ألمانيا كوقت unix بالثواني. */
+export function startOfToday() {
+  const [h, m, s] = berlin().slice(11, 19).split(':').map(Number);
+  return Math.floor(Date.now() / 1000) - h * 3600 - m * 60 - s;
+}
 export const hourNow = () => Number(berlin().slice(11, 13));
 export const fmtTime = (unix) => {
   if (!unix) return '';

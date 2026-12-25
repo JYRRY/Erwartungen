@@ -219,8 +219,8 @@ export const de = {
     'damit wir nach der Prüfung von deiner Erfahrung lernen.',
   inquiryYours: '✅ Deine Anfrage für diesen Termin ist eingetragen. Den Stand siehst du unter /status',
   inquiryReminder: (exam, started) =>
-    `👋 <b>${started ? 'Du hast deinen Termin noch nicht fertig gemeldet' : 'Ist das dein Prüfungstermin?'}</b>\n\n${exam}\n\n` +
-    `${started ? 'Es fehlt nur noch der Nachweis. Tippe danach auf «✅ An den Admin senden».' : 'Du hast danach gefragt, ihn aber noch nicht gemeldet. Das dauert eine Minute, du brauchst nur den Nachweis vom Institut.'}\n\n` +
+    `👋 <b>${started ? 'Du hast deinen Termin noch nicht fertig gemeldet' : 'Möchtest du den Termin melden, nach dem du gefragt hast?'}</b>\n\n${exam}\n\n` +
+    `${started ? 'Es fehlt nur noch der Nachweis. Tippe danach auf «✅ An den Admin senden».' : 'Das dauert eine Minute, du brauchst nur den Nachweis vom Institut.'}\n\n` +
     '📌 <b>Warum solltest du deinen Termin melden?</b>\n• Der Termin wird bestätigt und kommt in die Reihenfolge.\n' +
     '• Du bekommst eine Nachricht bei der Bestätigung und wenn das Institut den Termin verschiebt oder absagt.\n\n' +
     'Ist es nicht dein Termin? Dann ignoriere diese Nachricht. Wir senden sie nicht noch einmal.',

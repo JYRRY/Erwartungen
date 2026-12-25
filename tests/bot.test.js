@@ -604,7 +604,7 @@ test('حذف موعد مؤكد بالخطأ يعيد طلبات طلابه إل�
   await pdf(5, 'mail');
   await press(5, 'submit');
   await say(OWNER, '/exam 1');
-  assert.match(last(OWNER), /مؤكد بدليل[\s\S]*@user5/);
+  assert.match(last(OWNER), /أكده طالب بدليل[\s\S]*@user5/);
   await press(OWNER, 'xx:1');
   assert.match(last(OWNER), /1 من الطلاب ستعود/);
   calls.length = 0;
@@ -909,7 +909,7 @@ test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تل
   assert.ok(last(OWNER).includes('هذا الموعد غير مؤكد بعد') && last(OWNER).includes(inDays(30)));
   assert.deepEqual(buttons(OWNER).map((b) => b.callback_data), ['q1y:2', 'cf:2', 'q1n:2']);
   await press(OWNER, 'cf:2');
-  assert.equal((await exam(2)).admin_confirmed, 1);
+  assert.ok((await exam(2)).admin_confirmed);
   await finish(2);
   assert.equal((await exam(2)).status, 'done');
 
@@ -918,7 +918,7 @@ test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تل
   await say(OWNER, '/exam 4');
   assert.match(last(OWNER), /أكدته أنت/);
   await say(OWNER, '/confirm 4');
-  assert.match(last(OWNER), /مؤكد من قبل/);
+  assert.match(last(OWNER), /أكدت هذا الموعد من قبل/);
   await press(OWNER, 'uc:4');                                                 // تراجع عن تأكيد الأدمن
   assert.match(last(OWNER), /تم التراجع[\s\S]*غير مؤكد/);
   assert.equal((await exam(4)).confirmed_at, null);
@@ -927,6 +927,31 @@ test('موعد غير مؤكد بين موعدين مؤكدين: تنبيه تل
   assert.ok((await exam(3)).confirmed_at);                                    // تأكيد الطالب لا يُلغى
   await finish(5);
   assert.equal((await exam(5)).status, 'done');
+});
+
+test('أكده الأدمن والطالب: اللونان، ومن أكد أولاً', async () => {
+  await say(OWNER, `/add\n${inDays(30)} | العراق | أربيل\n${inDays(31)} | مصر | الدقي`);
+  await say(OWNER, '/confirm 1');
+  await db.run(sql`UPDATE exams SET confirmed_at = confirmed_at - 500, admin_confirmed = admin_confirmed - 500`);
+  await register(5);
+  assert.ok(sentTo(OWNER).some((t) => t.includes('أكدت هذا الموعد بنفسك من قبل') && t.includes('هذا أول دليل')));
+  await press(OWNER, 'ok:1');
+  assert.match(sentTo(OWNER).join('\n'), /أكدته <b>أنت أولاً<\/b>[\s\S]*والآن أكده طالب أيضاً/);
+  await say(OWNER, '/exam 1');
+  assert.match(last(OWNER), /🔵 <b>أولاً:<\/b> أكدته أنت[\s\S]*🟢 <b>ثم:<\/b> أكده طالب/);
+  await say(OWNER, '/queue');
+  assert.match(last(OWNER), /🔵🟢 العراق/);
+
+  await register(6, { place: 'مصر - الدقي', date: inDays(31) });                // العكس: الطالب أولاً
+  await press(OWNER, 'ok:2');
+  await db.run(sql`UPDATE requests SET decided_at = decided_at - 500 WHERE id = 2`);
+  await say(OWNER, '/confirm 2');
+  assert.match(last(OWNER), /أكده طالب أولاً، والآن أكدته أنت/);
+  await say(OWNER, '/queue');
+  assert.match(last(OWNER), /🟢🔵 مصر/);
+  await press(OWNER, 'uc:2');
+  await say(OWNER, '/queue');
+  assert.match(last(OWNER), /🟢 مصر/);
 });
 
 test('حذف طلب طالب لا يلغي تأكيد الأدمن', async () => {
@@ -1013,9 +1038,9 @@ test('من استفسر ولم يسجل يصله اقتراح واحد فقط', 
   await db.run(sql`UPDATE inquiries SET last_at = last_at - 90000`);
   await nudge({});
   assert.equal(sentTo(5).length, 0);                                          // سجّل من قبل
-  assert.match(last(6), /هل هذا موعد امتحانك[\s\S]*أربيل/);
+  assert.match(last(6), /هل تريد تسجيل موعدك الذي استفسرت عنه[\s\S]*أربيل/);
   assert.equal(buttons(6)[0].callback_data, `reg:1:${addDays(today(), 20)}`);
-  assert.match(last(7), /Ist das dein Prüfungstermin[\s\S]*Erbil/);
+  assert.match(last(7), /nach dem du gefragt hast[\s\S]*Erbil/);
   assert.match(last(8), /ولم تكمله/);
   assert.equal(buttons(8)[0].callback_data, 'resume');
   calls.length = 0;

@@ -68,9 +68,22 @@ export async function sendRequestCard(r) {
     decideButtons(r.id, s.username));
 }
 
-/** 🟢 دليل من طالب، 🔵 أكّده الأدمن بنفسه، ⚪ غير مؤكد */
-export const mark = (e) => (!e.confirmed_at ? '⚪' : e.admin_confirmed && !e.students ? '🔵' : '🟢');
-const LEGEND = '🟢 مؤكد من طالب  🔵 أكدته أنت  ⚪ غير مؤكد';
+/** من أكد الموعد، مرتبين: الأول هو من أكد أولاً. */
+const confirmers = (e) => [
+  e.student_confirmed_at && { icon: '🟢', at: e.student_confirmed_at, who: 'أكده طالب بدليل' },
+  e.admin_confirmed && { icon: '🔵', at: e.admin_confirmed, who: 'أكدته أنت' },
+].filter(Boolean).sort((a, b) => a.at - b.at);
+/** 🟢 طالب، 🔵 أنت، 🔵🟢 الاثنان (الأول من اليمين أكد أولاً)، ⚪ غير مؤكد */
+export const mark = (e) => (e.confirmed_at ? confirmers(e).map((c) => c.icon).join('') || '🟢' : '⚪');
+const LEGEND = '🟢 أكده طالب  🔵 أكدته أنت  ⚪ غير مؤكد\n🔵🟢 الاثنان، ومن على اليمين أكد أولاً';
+function confirmText(e) {
+  if (!e.confirmed_at) return '⚪ غير مؤكد: لم يرسل أي طالب دليلاً بعد';
+  const [one, two] = confirmers(e);
+  if (!one) return '🟢 مؤكد';
+  return two
+    ? `${one.icon} <b>أولاً:</b> ${one.who} (${fmtTime(one.at)})\n${two.icon} <b>ثم:</b> ${two.who} (${fmtTime(two.at)})`
+    : `${one.icon} ${one.who} (${fmtTime(one.at)})`;
+}
 
 /** هل كان هذا الموعد مسجلاً لدينا قبل طلب الطالب؟ */
 async function registeredNote(e) {
@@ -79,12 +92,14 @@ async function registeredNote(e) {
   if (e.status === 'postponed') return '⚠️ <b>هذا الموعد مسجل عندنا كموعد أجّله المعهد.</b>';
   const done = e.status === 'done' ? ' (وأُغلق عبر /done)' : '';
   if (!e.confirmed_at) return `📌 <b>هذا الموعد مسجل عندنا وغير مؤكد بعد</b>${done}.`;
-  return `🟢 <b>هذا الموعد مسجل ومؤكد عندنا من قبل</b>${done}. الطلاب المؤكدون: ${(await db.examStudents(e.id)).length}`;
+  if (!e.students) return `🔵 <b>أكدت هذا الموعد بنفسك من قبل</b>${done}، ولم يؤكده أي طالب حتى الآن. هذا أول دليل.`;
+  return `${mark(e)} <b>هذا الموعد مسجل ومؤكد عندنا من قبل</b>${done}. الطلاب المؤكدون: ${e.students}`;
 }
 /** نفس المعلومة بعد الضغط على تأكيد. */
 function confirmedNote(before) {
   if (!before) return '➕ لم يكن هذا الموعد مسجلاً عندنا، وأُضيف الآن كموعد مؤكد.';
-  if (before.confirmed_at) return '🟢 كان هذا الموعد مؤكداً من قبل، وأُضيف إليه هذا الطالب.';
+  if (before.confirmed_at && !before.students) return `🔵🟢 أكدته <b>أنت أولاً</b> (${fmtTime(before.admin_confirmed)})، والآن أكده طالب أيضاً.`;
+  if (before.confirmed_at) return `${mark(before)} كان هذا الموعد مؤكداً من قبل، وأُضيف إليه هذا الطالب.`;
   return '📌 هذا الموعد كان مسجلاً عندنا، والآن تم تأكيده.';
 }
 
@@ -196,7 +211,7 @@ async function examDetails(e) {
   const names = students.slice(0, 40).map((s) =>
     s.username ? `@${esc(s.username)}` : `<a href="tg://user?id=${s.tg_id}">${esc(s.first_name)}</a>`);
   if (students.length > 40) names.push(`و${students.length - 40} آخرون`);
-  return `${examText(e)}\n${!e.confirmed_at ? '⚪ غير مؤكد: لم يرسل أي طالب دليلاً بعد' : students.length ? '🟢 مؤكد بدليل من طالب' : '🔵 أكدته أنت'}\n` +
+  return `${examText(e)}\n${confirmText(e)}\n` +
     `🔢 رقم الموعد: ${e.id}\n👥 الطلاب المؤكدون: ${names.join('، ') || 'لا يوجد'}${await savedNote(e)}`;
 }
 
@@ -250,7 +265,7 @@ async function showExam(u, id) {
   await send(u.id, `🗂 <b>الموعد ${e.id}</b>${active ? '' : ` – ${STATUS[e.status]}`}\n${LINE}\n${await examDetails(e)}` +
     (active ? `\n\n📅 لتغيير التاريخ: <code>/move ${e.id} ${fmt(e.exam_date)}</code> (اكتب التاريخ الجديد)` : ''),
   inline(
-    active && !e.confirmed_at ? [confirmButton(e)] : [],
+    active && !e.admin_confirmed ? [confirmButton(e)] : [],
     e.admin_confirmed ? [btn('↩️ تراجع عن تأكيدي', `uc:${id}`)] : [],
     [btn('📝 تسجيل تجربة', `ed:${e.branch_id}:${e.exam_date}`), btn('📖 عرض التجارب', `ev:${e.branch_id}:${e.exam_date}`)],
     active ? [btn('🏁 إنهاء الموعد', `done:${id}`), btn('🚫 ألغاه المعهد', `xd:${id}`)] : [],
@@ -298,7 +313,7 @@ async function gapAlert(chatId, exam, onlyAfter = false) {
   // خط زمني: كل موعد وحالته ومن أكّده
   const dates = [!onlyAfter && g.before.length ? g.previous : null, onlyAfter ? null : exam.exam_date, g.after.length ? g.next : null];
   const known = await Promise.all(dates.filter(Boolean).map((d) => db.findExam(exam.country, exam.city, d)));
-  const who = (e) => (mark(e) === '🔵' ? '🔵 {} – أكدته أنت' : `🟢 {} – مؤكد من الطلاب (${e.students})`);
+  const who = (e) => `${mark(e)} {} – ${[e.students && `مؤكد من الطلاب (${e.students})`, e.admin_confirmed && 'أكدته أنت'].filter(Boolean).join('، ') || 'مؤكد'}`;
   const lines = [
     ...(onlyAfter ? [[exam.exam_date, '🏁 {} – انتهى']] : []),
     ...known.map((e) => [e.exam_date, who(e)]),
@@ -317,10 +332,11 @@ async function confirmExam(u, id) {
   const e = await db.getExam(id);
   if (!e) return send(u.id, `لا يوجد موعد برقم ${id}. الأرقام في /queue`);
   if (!await db.confirmExam(id)) {
-    return send(u.id, e.confirmed_at ? `🟢 هذا الموعد مؤكد من قبل:\n${examText(e)}` : `هذا الموعد ليس في القائمة النشطة (${STATUS[e.status]}).`);
+    return send(u.id, e.admin_confirmed ? `🔵 أكدت هذا الموعد من قبل:\n${examText(e)}\n${confirmText(e)}` : `هذا الموعد ليس في القائمة النشطة (${STATUS[e.status]}).`);
   }
-  await send(u.id, `🔵 <b>أكدت هذا الموعد بنفسك:</b>\n${examText(e)}`, inline([btn('↩️ تراجع عن التأكيد', `uc:${id}`)]));
-  await gapAlert(u.id, e);
+  await send(u.id, (e.students ? '🟢🔵 <b>أكده طالب أولاً، والآن أكدته أنت أيضاً:</b>' : '🔵 <b>أكدت هذا الموعد بنفسك:</b>') + `\n${examText(e)}`,
+    inline([btn('↩️ تراجع عن التأكيد', `uc:${id}`)]));
+  if (!e.confirmed_at) await gapAlert(u.id, e);
 }
 
 async function unconfirmExam(u, id) {
@@ -551,7 +567,7 @@ async function exportXlsx(u) {
       name: 'المواعيد',
       header: ['رقم الموعد', 'الدولة', 'الفرع', 'التاريخ', 'الحالة', 'التأكيد', 'الطلاب المؤكدون', 'وقت الإنهاء'],
       rows: (await db.exportExams()).map((e) => [e.id, e.country, e.city, date(e.exam_date), STATUS[e.status],
-        e.confirmed_at ? 'مؤكد' : 'غير مؤكد', e.students, fmtTime(e.done_at)]),
+        !e.confirmed_at ? 'غير مؤكد' : confirmers(e).map((c) => (c.icon === '🟢' ? 'طالب' : 'أنت')).join(' ثم ') || 'مؤكد', e.students, fmtTime(e.done_at)]),
     },
     {
       name: 'التجارب',

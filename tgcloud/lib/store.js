@@ -187,7 +187,9 @@ export async function findExam(country, city, date) {
 export const getExam = (id) => db.get(sql`
   SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at,
     b.country, b.city, b.country_de, b.city_de, (SELECT count(DISTINCT r.student_id) FROM requests r
-      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students,
+    (SELECT min(r.decided_at) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS student_confirmed_at
   FROM exams e JOIN branches b ON b.id = e.branch_id WHERE e.id = ${id}`);
 
 /** مواعيد الطالب المؤكدة التي يمكن طلب تغييرها. */
@@ -200,7 +202,9 @@ export const changeableExams = (studentId, since) => db.all(sql`
 export const queue = (limit = 2000) => db.all(sql`
   SELECT e.id, e.branch_id, e.exam_date, e.status, e.confirmed_at, e.admin_confirmed, e.awaiting_at, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r
-      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students,
+    (SELECT min(r.decided_at) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS student_confirmed_at
   FROM exams e JOIN branches b ON b.id = e.branch_id
   WHERE e.status = 'active' ORDER BY e.exam_date, e.id LIMIT ${limit}`);
 
@@ -236,10 +240,11 @@ async function upsertExam(branchId, date, confirmedAt = null) {
 
 /** ينقل الموعد وكل طلابه إلى التاريخ الجديد، ويعيد رقم الموعد الجديد. */
 export async function moveExam(examId, date, requestId = 0) {
-  const old = await db.get(sql`SELECT branch_id, confirmed_at FROM exams WHERE id = ${examId}`);
+  const old = await db.get(sql`SELECT branch_id, confirmed_at, admin_confirmed FROM exams WHERE id = ${examId}`);
   // تأجيل بدليل من طالب يؤكد الموعد الجديد، وتعديل الأدمن يبقي الحالة كما كانت
   const target = await upsertExam(old.branch_id, date, requestId ? now() : old.confirmed_at);
   if (target === examId) return target;
+  await db.run(sql`UPDATE exams SET admin_confirmed = COALESCE(admin_confirmed, ${old.admin_confirmed}) WHERE id = ${target}`);
   await db.run(sql`UPDATE requests SET exam_id = ${target}, moved_from = ${examId}, followup_at = NULL
     WHERE exam_id = ${examId} AND kind = 'new' AND status = 'approved'`);
   // طلبات التغيير الأخرى على نفس الموعد يجب أن تتبع الموعد الجديد
@@ -248,15 +253,15 @@ export async function moveExam(examId, date, requestId = 0) {
   await db.run(sql`UPDATE exams SET status = 'postponed' WHERE id = ${examId}`);
   return target;
 }
-/** تأكيد من الأدمن بدون دليل طالب (مثلاً رآه على موقع Goethe). false = كان مؤكداً من قبل. */
+/** تأكيد من الأدمن بدون دليل طالب (مثلاً رآه على موقع Goethe). false = أكده من قبل. */
 export const confirmExam = async (id) => (await db.run(sql`
-  UPDATE exams SET confirmed_at = unixepoch(), admin_confirmed = 1
-  WHERE id = ${id} AND status = 'active' AND confirmed_at IS NULL`)).rowsAffected > 0;
+  UPDATE exams SET confirmed_at = COALESCE(confirmed_at, unixepoch()), admin_confirmed = unixepoch()
+  WHERE id = ${id} AND status = 'active' AND admin_confirmed IS NULL`)).rowsAffected > 0;
 /** تراجع عن تأكيد الأدمن. موعد له طالب مؤكد يبقى مؤكداً. */
 export const unconfirmExam = async (id) => (await db.run(sql`
   UPDATE exams SET admin_confirmed = NULL, confirmed_at = CASE WHEN EXISTS (SELECT 1 FROM requests r
       WHERE r.exam_id = exams.id AND r.kind = 'new' AND r.status = 'approved') THEN confirmed_at END
-  WHERE id = ${id} AND admin_confirmed = 1`)).rowsAffected > 0;
+  WHERE id = ${id} AND admin_confirmed IS NOT NULL`)).rowsAffected > 0;
 /** أجاب الأدمن أن الموعد انتهى، والتجربة لم تُسجل بعد. */
 export const setAwaiting = (id, on) => db.run(on
   ? sql`UPDATE exams SET awaiting_at = COALESCE(awaiting_at, unixepoch()) WHERE id = ${id} AND status = 'active'`
@@ -333,13 +338,13 @@ export const previousDate = async (branchId, date) => (await db.get(sql`
   SELECT max(exam_date) AS d FROM exams WHERE branch_id = ${branchId} AND status = 'active' AND exam_date < ${date}`)).d;
 export const inquiriesSince = (unix) => count(sql`SELECT count(*) AS n FROM inquiries WHERE last_at > ${unix}`);
 
-/** من استفسر قبل يوم أو أكثر ولم يرسل أي طلب تسجيل بعد: أحدث استفسار لكل طالب. */
-export const unregisteredInquiries = (today, limit) => db.all(sql`
+/** من استفسر قبل لحظة معينة (بداية اليوم) ولم يرسل أي طلب تسجيل بعد: أحدث استفسار لكل طالب. */
+export const unregisteredInquiries = (today, before, limit) => db.all(sql`
   SELECT i.*, s.lang, b.country, b.city, b.country_de, b.city_de,
     (SELECT 1 FROM requests d WHERE d.id = s.draft_id AND d.status = 'draft' AND d.exam_date = i.exam_date
       AND d.country = b.country AND d.city = b.city) AS has_draft
   FROM inquiries i JOIN students s ON s.tg_id = i.student_id JOIN branches b ON b.id = i.branch_id
-  WHERE i.reminded_at IS NULL AND i.exam_date > ${today} AND i.last_at < unixepoch() - 57600
+  WHERE i.reminded_at IS NULL AND i.exam_date > ${today} AND i.last_at < ${before}
     AND i.id = (SELECT max(o.id) FROM inquiries o WHERE o.student_id = i.student_id AND o.exam_date > ${today})
     AND NOT EXISTS (SELECT 1 FROM inquiries o WHERE o.student_id = i.student_id AND o.reminded_at IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.student_id = i.student_id AND r.kind = 'new' AND r.status <> 'draft')
@@ -405,5 +410,7 @@ export const exportRequests = () => db.all(sql`
 export const exportExams = () => db.all(sql`
   SELECT e.*, b.country, b.city,
     (SELECT count(DISTINCT r.student_id) FROM requests r
-      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS students,
+    (SELECT min(r.decided_at) FROM requests r
+      WHERE r.exam_id = e.id AND r.kind = 'new' AND r.status = 'approved') AS student_confirmed_at
   FROM exams e JOIN branches b ON b.id = e.branch_id ORDER BY e.exam_date, e.id`);
